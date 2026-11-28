@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
+import { authApi, createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
 
 test('task statements and topic metadata round-trip while legacy descriptions remain readable', () => {
   const content = {

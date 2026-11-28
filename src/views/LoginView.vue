@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ArrowRight, BookOpen, GraduationCap, LockKeyhole, Sparkles, UserRound } from 'lucide-vue-next'
-import { ApiError, authApi, type User, type UserRole } from '../services/api'
+import { ArrowRight, LockKeyhole, Sparkles, UserRound } from 'lucide-vue-next'
+import { ApiError, authApi, type User } from '../services/api'
 
 const emit = defineEmits<{
   login: [user: User]
 }>()
 
-const role = ref<UserRole>('student')
 const email = ref('')
 const password = ref('')
 const isSubmitting = ref(false)
@@ -16,7 +15,6 @@ const errorMessage = ref('')
 async function signIn() {
   if (isSubmitting.value) return
   const credentials = {
-    role: role.value,
     email: email.value.trim(),
     password: password.value,
   }
@@ -72,20 +70,7 @@ async function signIn() {
         <div class="form-heading">
           <span class="welcome-kicker">TU ESPACIO DE APRENDIZAJE</span>
           <h2>Hola de nuevo<span class="heading-period">.</span></h2>
-          <p>Entra y continúa donde lo dejaste.</p>
-        </div>
-
-        <div class="role-picker" aria-label="Elige tu perfil">
-          <button :class="['role-card', { selected: role === 'student' }]" type="button" @click="role = 'student'">
-            <span class="role-icon student-icon"><BookOpen :size="19" /></span>
-            <span class="role-copy"><strong>Soy Alumno</strong><small>Vengo a aprender y crear</small></span>
-            <span class="role-radio"><span v-if="role === 'student'"></span></span>
-          </button>
-          <button :class="['role-card', { selected: role === 'teacher' }]" type="button" @click="role = 'teacher'">
-            <span class="role-icon teacher-icon"><GraduationCap :size="20" /></span>
-            <span class="role-copy"><strong>Soy Profesor</strong><small>Vengo a acompañar al grupo</small></span>
-            <span class="role-radio"><span v-if="role === 'teacher'"></span></span>
-          </button>
+          <p>Entra y continúa donde lo dejaste. Tu espacio se adapta a tu perfil.</p>
         </div>
 
         <form class="login-fields" @submit.prevent="signIn()">

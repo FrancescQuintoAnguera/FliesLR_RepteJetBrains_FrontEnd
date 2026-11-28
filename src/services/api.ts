@@ -229,7 +229,6 @@ const accessTokenStorageKey = 'impuls.accessToken'
 export interface LoginCredentials {
   email: string
   password: string
-  role: UserRole
 }
 
 export class ApiError extends Error {
@@ -239,16 +238,6 @@ export class ApiError extends Error {
     super(message)
     this.status = status
     this.name = 'ApiError'
-  }
-}
-
-export class RoleMismatchError extends ApiError {
-  constructor(selectedRole: UserRole, actualRole: UserRole) {
-    const message = selectedRole === 'student' && actualRole === 'teacher'
-      ? "Esta cuenta pertenece a un profesor. Selecciona 'Soy Profesor' arriba para entrar."
-      : "Esta cuenta pertenece a un alumno. Selecciona 'Soy Alumno' arriba para entrar."
-    super(403, message)
-    this.name = 'RoleMismatchError'
   }
 }
 
@@ -598,30 +587,22 @@ export const authApi = {
 
     if (typeof window !== 'undefined') window.localStorage.setItem(accessTokenStorageKey, accessToken)
 
-    let profileBody = responseBody
-    let actualRole = getBackendRole(profileBody)
-    if (!actualRole) {
-      try {
-        const profileResponse = await requestApi(apiEndpoints.getCurrentUser)
-        profileBody = await profileResponse.json()
-        actualRole = getBackendRole(profileBody)
-      } catch (error) {
-        clearAccessToken()
-        const detail = error instanceof Error ? error.message : String(error)
-        console.error(`Login role verification failed: ${detail}`)
-        throw new RoleVerificationError()
-      }
+    let profileBody: unknown
+    try {
+      const profileResponse = await requestApi(apiEndpoints.getCurrentUser)
+      profileBody = await profileResponse.json()
+    } catch (error) {
+      clearAccessToken()
+      const detail = error instanceof Error ? error.message : String(error)
+      console.error(`Login role verification failed: ${detail}`)
+      throw new RoleVerificationError()
     }
 
+    const actualRole = getBackendRole(profileBody)
     if (!actualRole) {
       clearAccessToken()
       console.error('Login role verification failed: backend profile did not contain a supported role.')
       throw new RoleVerificationError('El servidor no devolvió un perfil con un rol válido.')
-    }
-
-    if (actualRole !== credentials.role) {
-      clearAccessToken()
-      throw new RoleMismatchError(credentials.role, actualRole)
     }
 
     return mapBackendUser(profileBody, credentials.email, actualRole)

@@ -80,19 +80,6 @@ a { color: inherit; text-decoration: none; }
 .form-heading { margin-bottom: 27px; }
 .form-heading h2 { margin: 9px 0 5px; color: #28273d; font-size: 34px; font-weight: 690; letter-spacing: -1.55px; }
 .form-heading > p { margin: 0; color: #8c8b9b; font-size: 13px; }
-.role-picker { display: grid; gap: 10px; margin-bottom: 24px; }
-.role-card { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 65px; padding: 10px 13px; text-align: left; background: #fff; border: 1px solid #e9e9ef; border-radius: 12px; cursor: pointer; transition: border-color .2s, background .2s; }
-.role-card:hover { border-color: #c8c0ff; }
-.role-card.selected { border-color: #9f92f3; background: #faf9ff; box-shadow: 0 0 0 2px #8e80ea0c; }
-.role-icon { display: grid; width: 38px; height: 38px; flex: 0 0 auto; place-items: center; border-radius: 11px; }
-.student-icon { color: #7568db; background: #efedff; }
-.teacher-icon { color: #cf8068; background: #fff0e9; }
-.role-copy { display: grid; gap: 4px; flex: 1; }
-.role-copy strong { color: #37364c; font-size: 12px; font-weight: 700; }
-.role-copy small { color: #9897a6; font-size: 10px; }
-.role-radio { display: grid; width: 16px; height: 16px; place-items: center; border: 1px solid #d5d4df; border-radius: 50%; }
-.role-card.selected .role-radio { border-color: var(--purple); }
-.role-radio > span { width: 8px; height: 8px; border-radius: 50%; background: var(--purple); }
 .login-fields { display: grid; gap: 9px; }
 .login-fields label, .new-class-form label { margin-top: 5px; color: #5e5d70; font-size: 10px; font-weight: 700; }
 .input-wrap { display: flex; height: 46px; align-items: center; gap: 10px; padding: 0 13px; color: #aaa9b7; border: 1px solid #e8e8ee; border-radius: 10px; }
@@ -648,12 +635,6 @@ body { font-size: 15.5px; }
 .form-heading { margin-bottom: 32px; }
 .form-heading h2 { font-size: 42px; }
 .form-heading > p { font-size: 16px; }
-.role-picker { gap: 13px; margin-bottom: 29px; }
-.role-card { gap: 15px; min-height: 78px; padding: 14px 16px; border-radius: 15px; }
-.role-icon { width: 48px; height: 48px; border-radius: 13px; }
-.role-copy { gap: 5px; }
-.role-copy strong { font-size: 17px; }
-.role-copy small { font-size: 14px; }
 .login-fields { gap: 11px; }
 .login-fields label, .new-class-form label { margin-top: 6px; font-size: 14px; }
 .input-wrap { height: 58px; gap: 12px; padding: 0 16px; border-radius: 12px; }
@@ -1118,9 +1099,6 @@ body { font-size: 15.5px; }
   .intro-copy > p { font-size: 16px; }
   .form-heading h2 { font-size: 38px; }
   .form-heading > p { font-size: 15px; }
-  .role-card { min-height: 72px; padding: 12px 15px; }
-  .role-copy strong { font-size: 15.5px; }
-  .role-copy small { font-size: 13px; }
   .login-fields label, .new-class-form label { font-size: 13px; }
   .input-wrap { height: 54px; }
   .input-wrap input { font-size: 15px; }
