@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
+import { authApi, createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
 
 test('task statements and topic metadata round-trip while legacy descriptions remain readable', () => {
   const content = {
@@ -13,6 +13,53 @@ test('task statements and topic metadata round-trip while legacy descriptions re
     course: '',
     statement: 'Descripción antigua del reto',
   })
+})
+
+test('login uses the role and profile returned by the current-user endpoint', async () => {
+  const calls: Array<{ url: string; method: string; authorization: string | null; body: string | null }> = []
+  const originalFetch = globalThis.fetch
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  let accessToken: string | null = null
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      localStorage: {
+        getItem: () => accessToken,
+        setItem: (_key: string, value: string) => { accessToken = value },
+        removeItem: () => { accessToken = null },
+      },
+    },
+  })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    calls.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      authorization: headers.get('Authorization'),
+      body: typeof init?.body === 'string' ? init.body : null,
+    })
+    const body = calls.length === 1
+      ? { access_token: 'test-access-token', user: { role: 'teacher' } }
+      : { data: { user: { id: 'student-1', full_name: 'Joan Student', email: 'joan@example.com', role: 'student' } } }
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof globalThis.fetch
+
+  try {
+    const user = await authApi.login({ email: 'joan@example.com', password: 'secret' })
+
+    assert.equal(user.role, 'student')
+    assert.equal(user.name, 'Joan Student')
+    assert.deepEqual(calls.map(({ url, method }) => [url.replace('http://127.0.0.1:8000', ''), method]), [
+      ['/api/auth/login', 'POST'],
+      ['/api/users/me', 'GET'],
+    ])
+    assert.deepEqual(JSON.parse(calls[0]!.body!), { email: 'joan@example.com', password: 'secret' })
+    assert.equal(calls[1]!.authorization, 'Bearer test-access-token')
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
 })
 
 test('task progress falls back to submissions when the progress endpoint is unavailable', async () => {
