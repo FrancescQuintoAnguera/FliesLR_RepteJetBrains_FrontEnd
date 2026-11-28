@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ArrowRight, BookOpen, GraduationCap, LockKeyhole, Sparkles, UserRound } from 'lucide-vue-next'
-import { ApiError, RoleMismatchError, RoleVerificationError, authApi, mockApi, type User, type UserRole } from '../services/api'
+import { ApiError, authApi, type User, type UserRole } from '../services/api'
 
 const emit = defineEmits<{
   login: [user: User]
@@ -13,26 +13,18 @@ const password = ref('')
 const isSubmitting = ref(false)
 const errorMessage = ref('')
 
-async function signIn(demoRole?: UserRole) {
+async function signIn() {
   if (isSubmitting.value) return
-  if (demoRole) role.value = demoRole
   const credentials = {
-    role: demoRole ?? role.value,
-    email: demoRole ? (demoRole === 'student' ? 'joan@example.com' : 'ruben@example.com') : email.value.trim(),
-    password: demoRole ? 'password' : password.value,
+    role: role.value,
+    email: email.value.trim(),
+    password: password.value,
   }
 
   isSubmitting.value = true
   errorMessage.value = ''
   try {
-    let user: User
-    try {
-      user = await authApi.login(credentials)
-    } catch (error) {
-      if (!demoRole || error instanceof RoleMismatchError || error instanceof RoleVerificationError) throw error
-      user = await mockApi.login({ role: credentials.role, username: credentials.email, password: credentials.password })
-    }
-    emit('login', user)
+    emit('login', await authApi.login(credentials))
   } catch (error) {
     if (error instanceof ApiError && [400, 401, 422].includes(error.status)) {
       errorMessage.value = 'Correo o contraseña incorrectos.'
@@ -105,11 +97,6 @@ async function signIn(demoRole?: UserRole) {
           <button class="button button-primary login-submit" type="submit" :disabled="isSubmitting">{{ isSubmitting ? 'Entrando...' : 'Entrar en mi espacio' }} <ArrowRight :size="17" /></button>
         </form>
 
-        <div class="divider"><span></span><small>O pruébalo ahora mismo</small><span></span></div>
-        <div class="demo-actions">
-          <button class="button demo-button" type="button" :disabled="isSubmitting" @click="signIn('student')"><span class="demo-avatar demo-student">JF</span> Entrar como Alumno Demo <ArrowRight :size="15" /></button>
-          <button class="button demo-button" type="button" :disabled="isSubmitting" @click="signIn('teacher')"><span class="demo-avatar demo-teacher">RM</span> Entrar como Profesor Demo <ArrowRight :size="15" /></button>
-        </div>
         <p class="login-note">Un entorno seguro para probar, jugar y crecer <span>✦</span></p>
       </div>
     </section>

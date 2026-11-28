@@ -1,7 +1,7 @@
 export type UserRole = 'student' | 'teacher'
 export type ClassStatus = 'pending' | 'completed'
 export type ChatRole = 'student' | 'tutor' | 'teacher'
-export type StudentStatus = 'active' | 'thinking' | 'stuck'
+export type StudentStatus = 'active' | 'in_progress' | 'thinking' | 'stuck' | 'completed'
 
 export interface User {
   id: string
@@ -12,6 +12,8 @@ export interface User {
   group: string
   initials: string
   score?: number
+  completedChallenges?: number
+  elapsedSeconds?: number
 }
 
 export interface Classroom {
@@ -20,10 +22,122 @@ export interface Classroom {
   subtitle: string
   course: string
   status: ClassStatus
-  accessCode: string
+  accessCode?: string
   progress: number
   duration: string
   category: string
+  grade?: number
+  totalPoints?: number
+  dueAt?: string
+  exercises?: TaskExercise[]
+}
+
+export interface ProgramBlock {
+  id: string
+  type: string
+  fields?: Record<string, unknown>
+}
+
+export interface ProgramConnection {
+  id: string
+  source: string
+  target: string
+  source_port?: string | null
+  target_port?: string | null
+}
+
+export interface ProgramRepresentation {
+  version?: string
+  nodes: ProgramBlock[]
+  connections: ProgramConnection[]
+}
+
+export interface TaskExercise {
+  id: string
+  title: string
+  learning_objective: string
+  prompt: string
+  points: number
+  position: number
+  starter_representation?: ProgramRepresentation | null
+  reference_representation?: ProgramRepresentation | null
+}
+
+export interface TaskExerciseInput {
+  title: string
+  learning_objective?: string
+  prompt: string
+  points: number
+  starter_representation?: ProgramRepresentation | null
+  reference_representation: ProgramRepresentation
+}
+
+export interface Task {
+  id: string
+  title: string
+  description: string
+  total_points: number
+  due_at: string
+  exercises: TaskExercise[]
+  created_by_id?: string
+  created_at?: string
+}
+
+export interface TaskWritePayload {
+  title: string
+  description: string
+  total_points: number
+  due_at: string
+  exercises: TaskExerciseInput[]
+}
+
+export interface TaskSubmissionAnswer {
+  exercise_id: string
+  representation: ProgramRepresentation
+}
+
+export interface TaskSubmissionPayload {
+  answers: TaskSubmissionAnswer[]
+}
+
+export interface TaskSubmission {
+  id: string
+  task_id: string
+  attempt_number: number
+  submitted_at: string
+  grading_status: string
+  score_points: number | null
+  best_score: number
+  points_added: number
+  attempts_remaining: number
+  feedback?: string | null
+  answers: Array<TaskSubmissionAnswer & { grading_status: string; points_awarded: number; feedback?: string | null }>
+}
+
+export interface TeacherTaskSubmission {
+  id: string
+  student_id: string
+  student_name: string
+  student_email: string
+  attempt_number: number
+  submitted_at: string
+  grading_status: string
+  score_points: number | null
+  points_added: number
+  feedback: string | null
+  answers: Array<TaskSubmissionAnswer & { grading_status: string; is_correct: boolean | null; points_awarded: number; feedback: string | null }>
+}
+
+export interface ExerciseGradeInput {
+  exercise_id: string
+  is_correct: boolean
+  points_awarded: number
+  feedback?: string | null
+}
+
+export interface TaskGradePayload {
+  answers: ExerciseGradeInput[]
+  feedback?: string | null
 }
 
 export interface ChatMessage {
@@ -57,10 +171,13 @@ export interface ClassMonitor {
 export const apiEndpoints = {
   login: '/api/auth/login',
   getCurrentUser: '/api/users/me',
-  getStudentClasses: (id: string) => `/students/${id}/classes`,
-  validateAccessCode: '/validate-code',
-  sendChatMessage: '/chat/message',
-  getClassMonitor: (id: string) => `/teacher/class/${id}/monitor`,
+  getUsers: '/api/users',
+  updateCurrentUser: '/api/users/me',
+  tasks: '/api/tasks',
+  task: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`,
+  taskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions`,
+  myTaskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/me`,
+  gradeSubmission: (taskId: string, submissionId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}/grade`,
 } as const
 
 export const API_BASE_URL = 'http://127.0.0.1:8000'
@@ -148,6 +265,29 @@ export function authenticatedFetch(path: string, init: RequestInit = {}): Promis
 
 type BackendRecord = Record<string, unknown>
 
+function getArrayResponse(body: unknown): unknown[] {
+  if (Array.isArray(body)) return body
+  const root = asRecord(body)
+  const data = root?.data
+  const dataRecord = asRecord(data)
+  if (Array.isArray(data)) return data
+  if (Array.isArray(root?.items)) return root.items
+  if (Array.isArray(root?.users)) return root.users
+  if (Array.isArray(dataRecord?.items)) return dataRecord.items
+  if (Array.isArray(dataRecord?.users)) return dataRecord.users
+  return []
+}
+
+export function createProgramRepresentation(blockTypes: string[]): ProgramRepresentation {
+  const nodes = blockTypes.map((type, index) => ({ id: `block-${index + 1}`, type, fields: {} }))
+  const connections = nodes.slice(1).map((node, index) => ({
+    id: `connection-${index + 1}`,
+    source: nodes[index]!.id,
+    target: node.id,
+  }))
+  return { version: '1', nodes, connections }
+}
+
 function asRecord(value: unknown): BackendRecord | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as BackendRecord
@@ -207,6 +347,8 @@ function mapBackendUser(responseBody: unknown, fallbackEmail: string, role: User
   const email = (user ? readString(user, 'email', 'username', 'user_name', 'sub') : null) ?? fallbackEmail
   const name = (user ? readString(user, 'full_name', 'fullName', 'name', 'display_name', 'displayName') : null) ?? email
   const score = user ? readNumber(user, 'score') : undefined
+  const completedChallenges = user ? readNumber(user, 'completed_challenges', 'completedChallenges') : undefined
+  const elapsedSeconds = user ? readNumber(user, 'elapsed_seconds', 'elapsedSeconds') : undefined
   const group = user ? readString(user, 'group', 'group_name', 'groupName', 'class_name', 'school') : null
 
   const id = (user ? readString(user, 'id', 'user_id', 'userId', 'student_id', 'teacher_id') : null) ?? email
@@ -217,13 +359,22 @@ function mapBackendUser(responseBody: unknown, fallbackEmail: string, role: User
     name,
     username: email,
     email,
-    group: group ?? (role === 'student' ? '1.º ESO - Grupo A' : 'Instituto Montserrat'),
+    group: group ?? (role === 'student' ? 'Alumnado' : 'Espacio educativo'),
     initials: (user ? readString(user, 'initials') : null) ?? deriveInitials(name),
     ...(score === undefined ? {} : { score }),
+    ...(completedChallenges === undefined ? {} : { completedChallenges }),
+    ...(elapsedSeconds === undefined ? {} : { elapsedSeconds }),
   }
 }
 
 export const authApi = {
+  async updateProfileName(name: string): Promise<void> {
+    await requestApi(apiEndpoints.updateCurrentUser, {
+      method: 'PATCH',
+      body: JSON.stringify({ full_name: name }),
+    })
+  },
+
   async login(credentials: LoginCredentials): Promise<User> {
     clearAccessToken()
     const response = await requestApi(apiEndpoints.login, {
@@ -283,175 +434,64 @@ export const authApi = {
   },
 }
 
-const studentUser: User = {
-  id: 'student-1',
-  role: 'student',
-  name: 'Lucía Fernández',
-  username: 'lucia.fernandez',
-  email: 'lucia.fernandez@example.com',
-  group: '1.º ESO - Grupo A',
-  initials: 'LF',
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await requestApi(path, init)
+  return await response.json() as T
 }
 
-const teacherUser: User = {
-  id: 'teacher-1',
-  role: 'teacher',
-  name: 'Marta Soler',
-  username: 'marta.soler',
-  email: 'marta.soler@example.com',
-  group: 'Instituto Montserrat',
-  initials: 'MS',
+export const taskApi = {
+  getTasks(): Promise<Task[]> {
+    return requestJson<unknown>(apiEndpoints.tasks).then((body) => getArrayResponse(body) as Task[])
+  },
+
+  getTask(taskId: string): Promise<Task> {
+    return requestJson<Task>(apiEndpoints.task(taskId))
+  },
+
+  createTask(payload: TaskWritePayload): Promise<Task> {
+    return requestJson<Task>(apiEndpoints.tasks, { method: 'POST', body: JSON.stringify(payload) })
+  },
+
+  updateTask(taskId: string, payload: TaskWritePayload): Promise<Task> {
+    return requestJson<Task>(apiEndpoints.task(taskId), { method: 'PUT', body: JSON.stringify(payload) })
+  },
+
+  submitTask(taskId: string, payload: TaskSubmissionPayload): Promise<TaskSubmission> {
+    return requestJson<TaskSubmission>(apiEndpoints.taskSubmissions(taskId), { method: 'POST', body: JSON.stringify(payload) })
+  },
+
+  getTaskSubmissions(taskId: string): Promise<TeacherTaskSubmission[]> {
+    return requestJson<unknown>(apiEndpoints.taskSubmissions(taskId)).then((body) => getArrayResponse(body) as TeacherTaskSubmission[])
+  },
+
+  getMySubmissions(taskId: string): Promise<TaskSubmission[]> {
+    return requestJson<unknown>(apiEndpoints.myTaskSubmissions(taskId)).then((body) => getArrayResponse(body) as TaskSubmission[])
+  },
+
+  gradeSubmission(taskId: string, submissionId: string, payload: TaskGradePayload): Promise<TeacherTaskSubmission> {
+    return requestJson<TeacherTaskSubmission>(apiEndpoints.gradeSubmission(taskId, submissionId), { method: 'PATCH', body: JSON.stringify(payload) })
+  },
 }
 
-const classroomData: Classroom[] = [
-  {
-    id: 'loops-class',
-    title: 'El misterio del bucle',
-    subtitle: '¡Encuentra el error y salva al robot!',
-    course: 'Bucles y repeticiones',
-    status: 'pending',
-    accessCode: '4829',
-    progress: 0,
-    duration: '20 min',
-    category: 'Pensamiento lógico',
-  },
-  {
-    id: 'conditionals-class',
-    title: 'Decisiones en el laboratorio',
-    subtitle: '¿Qué pasa si cambiamos la condición?',
-    course: 'Condicionales',
-    status: 'pending',
-    accessCode: '4829',
-    progress: 0,
-    duration: '15 min',
-    category: 'Retos de código',
-  },
-  {
-    id: 'sequences-class',
-    title: 'La receta imposible',
-    subtitle: 'Ordena las instrucciones paso a paso.',
-    course: 'Secuencias',
-    status: 'completed',
-    accessCode: '4829',
-    progress: 100,
-    duration: '18 min',
-    category: 'Pensamiento lógico',
-  },
-]
+export const userApi = {
+  async getUsers(): Promise<User[]> {
+    const body = await requestJson<unknown>(apiEndpoints.getUsers)
+    return getArrayResponse(body).flatMap((entry) => {
+      const record = asRecord(entry)
+      const email = record ? readString(record, 'email') : null
+      const name = record ? readString(record, 'full_name', 'name') : null
+      if (!record || !email || !name) return []
 
-const tutorPrompts = [
-  '¡Buena observación! Antes de cambiar el código, ¿cuántas veces crees que se ejecutará este bucle?',
-  'Piensa en la condición: ¿qué tendría que pasar para que el bucle se detuviera? Puedes seguir los valores paso a paso.',
-  '¡Muy bien por probarlo! ¿Qué valor cambia en cada vuelta? Si no cambiara, ¿qué ocurriría?',
-]
-
-const initialMonitor: ClassMonitor = {
-  activeStudents: 18,
-  averageTime: '08:42',
-  stuckCount: 3,
-  stuckPattern: '3 alumnos atascados en el Reto 2: confunden la condición de salida del bucle',
-  students: [
-    {
-      id: 'student-1',
-      name: 'Lucía Fernández',
-      initials: 'LF',
-      group: '1.º ESO A',
-      status: 'stuck',
-      challenge: 2,
-      elapsed: '08:42',
-      lastMessage: 'No entiendo cuándo termina el bucle...',
-      messages: [
-        { id: 'm1', role: 'tutor', author: 'Aina · Tutora', content: '¡Hola, Lucía! Hoy ayudaremos a Bit a llegar al final del camino. ¿Qué crees que hace este bloque?', time: '10:14' },
-        { id: 'm2', role: 'student', author: 'Lucía', content: '¿Repite avanzar 5 veces?', time: '10:15' },
-        { id: 'm3', role: 'tutor', author: 'Aina · Tutora', content: '¡Exacto! Ahora fíjate en la condición: ¿qué crees que pasará cuando el contador llegue a 5?', time: '10:15' },
-        { id: 'm4', role: 'student', author: 'Lucía', content: 'No entiendo cuándo termina el bucle...', time: '10:16' },
-      ],
-    },
-    {
-      id: 'student-2',
-      name: 'Nicolás García',
-      initials: 'NG',
-      group: '1.º ESO A',
-      status: 'active',
-      challenge: 3,
-      elapsed: '06:18',
-      lastMessage: 'El resultado sería 12, ¿verdad?',
-      messages: [
-        { id: 'm5', role: 'tutor', author: 'Aina · Tutora', content: 'Si el valor inicial es 3 y lo sumamos tres veces, ¿qué resultado obtienes?', time: '10:11' },
-        { id: 'm6', role: 'student', author: 'Nicolás', content: 'El resultado sería 12, ¿verdad?', time: '10:13' },
-      ],
-    },
-    {
-      id: 'student-3',
-      name: 'Julia Pérez',
-      initials: 'JP',
-      group: '1.º ESO A',
-      status: 'thinking',
-      challenge: 1,
-      elapsed: '02:05',
-      lastMessage: 'Estoy pensando...',
-      messages: [
-        { id: 'm7', role: 'tutor', author: 'Aina · Tutora', content: 'Mira las instrucciones y explica qué hará primero el robot.', time: '10:18' },
-      ],
-    },
-    {
-      id: 'student-4',
-      name: 'Pablo Roca',
-      initials: 'PR',
-      group: '1.º ESO A',
-      status: 'active',
-      challenge: 4,
-      elapsed: '11:20',
-      lastMessage: '¡Ya lo tengo! 🚀',
-      messages: [
-        { id: 'm8', role: 'tutor', author: 'Aina · Tutora', content: '¿Qué camino crees que seguirá el robot con este código?', time: '10:08' },
-        { id: 'm9', role: 'student', author: 'Pablo', content: '¡Ya lo tengo! 🚀', time: '10:17' },
-      ],
-    },
-  ],
-}
-
-function delay<T>(value: T, milliseconds = 180): Promise<T> {
-  return new Promise((resolve) => window.setTimeout(() => resolve(value), milliseconds))
-}
-
-export const mockApi = {
-  async login(payload: { role: UserRole; username: string; password: string }): Promise<User> {
-    const user = payload.role === 'student' ? studentUser : teacherUser
-    const username = payload.username || user.username
-    return delay({ ...user, username, email: username })
-  },
-
-  async getStudentClasses(_studentId: string): Promise<Classroom[]> {
-    return delay(classroomData.map((classroom) => ({ ...classroom })))
-  },
-
-  async validateAccessCode(_classId: string, code: string): Promise<boolean> {
-    return delay(code.trim() === '4829', 240)
-  },
-
-  async sendChatMessage(payload: { classId: string; message: string; role?: ChatRole }): Promise<ChatMessage> {
-    const role = payload.role ?? 'student'
-    return delay({
-      id: `message-${Date.now()}`,
-      role,
-      author: role === 'teacher' ? 'Tú · Profesora' : 'Tú',
-      content: payload.message,
-      time: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
+      const role = normalizeRole(readString(record, 'role', 'user_role', 'userRole', 'type')) ?? 'student'
+      return [{
+        ...mapBackendUser(record, email, role),
+        id: readString(record, 'id', 'user_id') ?? email,
+        score: readNumber(record, 'score') ?? 0,
+      }]
     })
   },
 
-  async getTutorReply(_classId: string, _message: string): Promise<ChatMessage> {
-    return delay({
-      id: `tutor-${Date.now()}`,
-      role: 'tutor',
-      author: 'Aina · Tutora',
-      content: tutorPrompts[Math.floor(Math.random() * tutorPrompts.length)]!,
-      time: new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }),
-    }, 420)
-  },
-
-  async getClassMonitor(_classId: string): Promise<ClassMonitor> {
-    return delay({ ...initialMonitor, students: initialMonitor.students.map((student) => ({ ...student, messages: [...student.messages] })) })
+  async getStudents(): Promise<User[]> {
+    return (await this.getUsers()).filter((user) => user.role === 'student')
   },
 }

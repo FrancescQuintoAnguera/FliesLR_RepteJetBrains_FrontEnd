@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { createProgramRepresentation, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api.ts'
+
+test('task and user requests use the backend routes, bearer token, and schema payloads', async () => {
+  const calls: Array<{ url: string; method: string; authorization: string | null; body: string | null }> = []
+  const originalFetch = globalThis.fetch
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { localStorage: { getItem: () => 'test-access-token' } },
+  })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    calls.push({
+      url: String(input),
+      method: init?.method ?? 'GET',
+      authorization: headers.get('Authorization'),
+      body: typeof init?.body === 'string' ? init.body : null,
+    })
+    return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof globalThis.fetch
+
+  const representation = createProgramRepresentation(['start', 'move'])
+  const taskPayload: TaskWritePayload = {
+    title: 'Reto de prueba',
+    description: 'Secuencia de bloques',
+    total_points: 10,
+    due_at: '2026-12-01T10:00:00Z',
+    exercises: [{ title: 'Secuencia', prompt: 'Ordena dos bloques.', points: 10, reference_representation: representation }],
+  }
+  const gradePayload: TaskGradePayload = {
+    answers: [{ exercise_id: 'exercise-1', is_correct: true, points_awarded: 10 }],
+  }
+  const submissionPayload = { answers: [{ exercise_id: 'exercise-1', representation }] }
+
+  try {
+    await taskApi.getTasks()
+    await taskApi.getTask('task-1')
+    await taskApi.createTask(taskPayload)
+    await taskApi.updateTask('task-1', taskPayload)
+    await taskApi.submitTask('task-1', submissionPayload)
+    await taskApi.getTaskSubmissions('task-1')
+    await taskApi.getMySubmissions('task-1')
+    await taskApi.gradeSubmission('task-1', 'submission-1', gradePayload)
+    await userApi.getUsers()
+
+    assert.deepEqual(calls.map(({ url, method }) => [url.replace('http://127.0.0.1:8000', ''), method]), [
+      ['/api/tasks', 'GET'],
+      ['/api/tasks/task-1', 'GET'],
+      ['/api/tasks', 'POST'],
+      ['/api/tasks/task-1', 'PUT'],
+      ['/api/tasks/task-1/submissions', 'POST'],
+      ['/api/tasks/task-1/submissions', 'GET'],
+      ['/api/tasks/task-1/submissions/me', 'GET'],
+      ['/api/tasks/task-1/submissions/submission-1/grade', 'PATCH'],
+      ['/api/users', 'GET'],
+    ])
+    assert.ok(calls.every((call) => call.authorization === 'Bearer test-access-token'))
+    assert.deepEqual(JSON.parse(calls[2]!.body!), taskPayload)
+    assert.deepEqual(JSON.parse(calls[4]!.body!), submissionPayload)
+    assert.deepEqual(JSON.parse(calls[7]!.body!), gradePayload)
+    assert.deepEqual(representation.nodes, [
+      { id: 'block-1', type: 'start', fields: {} },
+      { id: 'block-2', type: 'move', fields: {} },
+    ])
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})
