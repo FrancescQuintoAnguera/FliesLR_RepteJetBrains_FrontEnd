@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, Check, CircleHelp, Clock3, GripVertical, Lightbulb, Medal, RotateCcw, Send, Sparkles, X } from 'lucide-vue-next'
-import type { AiTutorRequest, ChatMessage, Classroom, TaskSubmission, TaskSubmissionAnswer, TeacherTaskSubmission, User } from '../services/api'
+import type { AiTutorRequest, ChatMessage, Classroom, TaskProgressEntry, TaskSubmission, TaskSubmissionAnswer, User } from '../services/api'
 import { askAiTutor, createProgramRepresentation, parseTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 import ScratchScriptBlock from '../components/ScratchScriptBlock.vue'
@@ -16,10 +16,10 @@ import {
   type ScratchBlockNode,
   type ScratchBlockShape,
 } from '../utils/scratchBlocks'
+import { buildTaskLeaderboard, type TaskLeaderboardEntry } from '../utils/taskLeaderboard'
 
 type LogicBlock = { id: string; label: string; hint: string; color: string }
 type DragItem = { kind: 'palette'; blockId: string } | { kind: 'solution'; path: number[] }
-type LeaderboardEntry = { id: string; name: string; initials: string; completed: number; score: number; submittedAt: string | null; isCurrent: boolean }
 
 const props = defineProps<{ user: User; classroom: Classroom }>()
 const emit = defineEmits<{
@@ -48,8 +48,8 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
   },
   {
     title: 'Una condición para las plantas',
-    prompt: 'Organiza los bloques para comprobar la humedad y regar solo las plantas secas.',
-    objective: 'Usa una condición para regar cuando la humedad sea baja.',
+    prompt: 'Al iniciar, repite 5 veces: lee la humedad y, si la planta está seca, riégala; después espera 1 segundo.',
+    objective: 'Ordena los bloques para iniciar, repetir cinco veces, leer la humedad, regar solo si está seca y esperar 1 segundo.',
     hint: 'Primero se comprueba la humedad; después, la condición decide si hace falta regar.',
     blocks: [
       { id: 'start', label: 'Al iniciar', hint: 'Punto de partida', color: 'violet' },
@@ -60,12 +60,12 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
       { id: 'repeat', label: 'Repetir 5 veces', hint: 'Un bucle con límite', color: 'pink' },
       { id: 'wait', label: 'Esperar 1 segundo', hint: 'Pausa', color: 'slate' },
     ],
-    answer: ['start', 'check', 'dry', 'water', 'point'],
+    answer: ['start', 'repeat', 'check', 'dry', 'water', 'wait'],
   },
   {
     title: '¿Cuántos puntos aparecerán?',
     prompt: 'El marcador empieza en 2 y aumenta en cada vuelta. Ordena las instrucciones para mostrar el resultado al terminar tres repeticiones.',
-    objective: 'Inicializa el marcador, repite el cambio y muestra el resultado al final.',
+    objective: 'Pon los puntos a 2, repite tres veces la suma de 2 puntos y muestra el resultado al final.',
     hint: 'El bloque de mostrar va después del bucle, no dentro de cada repetición.',
     blocks: [
       { id: 'start', label: 'Al iniciar', hint: 'Punto de partida', color: 'violet' },
@@ -81,7 +81,7 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
   {
     title: 'El camino hasta la bandera',
     prompt: 'Bit debe llegar a la bandera sin chocar con la roca. Ordena los bloques para avanzar, reaccionar ante el obstáculo y girar hacia la meta.',
-    objective: 'El robot debe detectar la roca antes de saltar y seguir hacia la bandera.',
+    objective: 'Bit avanza, detecta la roca, salta si hay un obstáculo y gira hacia la bandera.',
     hint: 'Piensa qué necesita hacer Bit antes de saltar y qué bloque le permite cambiar de dirección.',
     blocks: [
       { id: 'start', label: 'Al iniciar', hint: 'Punto de partida', color: 'violet' },
@@ -119,8 +119,8 @@ const challengeIndex = ref(0)
 const solution = ref<ScratchBlockNode[]>([])
 const solvedCount = ref(0)
 const elapsedSeconds = ref(0)
-const students = ref<User[]>([])
-const taskSubmissions = ref<TeacherTaskSubmission[]>([])
+const usersById = ref<Map<string, User>>(new Map())
+const taskSubmissions = ref<TaskProgressEntry[]>([])
 const completedAnswers = ref<TaskSubmissionAnswer[]>([])
 const savedSubmission = ref<TaskSubmission | null>(null)
 const submissionError = ref('')
@@ -143,104 +143,136 @@ const feedbackType = ref<'success' | 'error' | ''>('')
 const chatMessages = ref<HTMLElement | null>(null)
 let timer: number | undefined
 let leaderboardRefreshTimer: number | undefined
+let completionGradeRefreshTimer: number | undefined
+let isRefreshingCompletionGrade = false
+
+function mapOwnSubmission(submission: TaskSubmission): TaskProgressEntry {
+  return {
+    student_id: props.user.id,
+    student_name: props.user.name,
+    student_email: props.user.email,
+    ...(submission.score_points === null ? {} : { points: submission.score_points }),
+    completed_challenges: submission.answers.length,
+    submitted_at: submission.submitted_at,
+    answers: submission.answers,
+  }
+}
 
 const challenge = computed(() => challenges.value[challengeIndex.value]!)
 const taskStatement = computed(() => parseTaskDescription(props.classroom.subtitle).statement || 'Sigue las instrucciones que ha preparado tu profesor.')
 const totalPoints = computed(() => savedSubmission.value?.score_points ?? 0)
 const finalGrade = computed(() => {
+  const grade = savedSubmission.value?.grade
+  if (grade !== null && grade !== undefined) return grade
   const score = savedSubmission.value?.score_points
   const maximum = props.classroom.totalPoints ?? 0
   return score === null || score === undefined || maximum <= 0 ? null : Number((score / maximum * 10).toFixed(1))
 })
-const gradeLabel = computed(() => finalGrade.value === null ? 'Pendiente de evaluación' : finalGrade.value >= 9 ? 'Sobresaliente' : finalGrade.value >= 7 ? 'Notable' : finalGrade.value >= 6 ? 'Bien' : 'Por mejorar')
+const gradeLabel = computed(() => finalGrade.value === null ? 'Pendiente de evaluación' : 'Calificado')
+const teacherComment = computed(() => savedSubmission.value?.comment ?? savedSubmission.value?.feedback ?? null)
 const timerLabel = computed(() => formatTime(elapsedSeconds.value))
 const currentProgress = computed(() => Math.min(solvedCount.value, challenges.value.length))
 const unreadCount = 0
 const solutionBlocks = computed(() => flattenBlocks(solution.value))
 const solutionCount = computed(() => solutionBlocks.value.length)
-const leaderboard = computed<LeaderboardEntry[]>(() => {
-  const rosterByEmail = new Map(students.value.map((student) => [student.email.toLowerCase(), student]))
-  for (const submission of taskSubmissions.value) {
-    const email = submission.student_email.toLowerCase()
-    if (!rosterByEmail.has(email)) {
-      rosterByEmail.set(email, {
-        id: submission.student_id,
-        role: 'student',
-        name: submission.student_name,
-        username: email,
-        email,
-        group: 'Alumnado',
-        initials: submission.student_name.split(/\s+/).slice(0, 2).map((part) => part[0] ?? '').join('').toLocaleUpperCase(),
-      })
-    }
-  }
-  if (!rosterByEmail.has(props.user.email.toLowerCase())) rosterByEmail.set(props.user.email.toLowerCase(), props.user)
-  const submissionsByEmail = new Map<string, TeacherTaskSubmission>()
-  for (const submission of [...taskSubmissions.value].sort((first, second) => Date.parse(first.submitted_at) - Date.parse(second.submitted_at))) {
-    submissionsByEmail.set(submission.student_email.toLowerCase(), submission)
-  }
-  if (savedSubmission.value) {
-    submissionsByEmail.set(props.user.email.toLowerCase(), {
-      id: savedSubmission.value.id,
-      student_id: props.user.id,
-      student_name: props.user.name,
-      student_email: props.user.email,
-      attempt_number: savedSubmission.value.attempt_number,
-      submitted_at: savedSubmission.value.submitted_at,
-      grading_status: savedSubmission.value.grading_status,
-      score_points: savedSubmission.value.score_points,
-      points_added: savedSubmission.value.points_added,
-      feedback: savedSubmission.value.feedback ?? null,
-      answers: savedSubmission.value.answers.map((answer) => ({ ...answer, is_correct: null, feedback: answer.feedback ?? null })),
-    })
-  }
-  return [...rosterByEmail.values()].map((student) => {
-    const submission = submissionsByEmail.get(student.email.toLowerCase())
-    const isCurrent = student.email.toLowerCase() === props.user.email.toLowerCase()
-    return {
-      id: student.id,
-      name: student.name,
-      initials: student.initials,
-      completed: Math.min(challenges.value.length, isCurrent
-        ? Math.max(currentProgress.value, submission?.answers.length ?? 0)
-        : submission?.answers.length ?? 0),
-      score: submission?.score_points ?? 0,
-      submittedAt: submission?.submitted_at ?? null,
-      isCurrent,
-    }
-  }).sort((first, second) => second.completed - first.completed || second.score - first.score || Date.parse(first.submittedAt ?? '9999-12-31') - Date.parse(second.submittedAt ?? '9999-12-31'))
-})
+const leaderboard = computed<TaskLeaderboardEntry[]>(() => buildTaskLeaderboard(
+  [...usersById.value.values()],
+  taskSubmissions.value,
+  props.user,
+  currentProgress.value,
+  elapsedSeconds.value,
+  challenges.value.length,
+))
 
 onMounted(() => {
   timer = window.setInterval(() => {
     if (!isLocked.value) elapsedSeconds.value += 1
   }, 1000)
-  void loadLeaderboard()
-  leaderboardRefreshTimer = window.setInterval(() => { void refreshTaskSubmissions() }, 15000)
+  if (props.user.role === 'student') {
+    void loadLeaderboard()
+    leaderboardRefreshTimer = window.setInterval(() => { void refreshTaskSubmissions() }, 15000)
+  }
+})
+
+watch(() => [showCompletion.value, savedSubmission.value?.id] as const, ([isOpen, submissionId]) => {
+  if (completionGradeRefreshTimer !== undefined) {
+    window.clearInterval(completionGradeRefreshTimer)
+    completionGradeRefreshTimer = undefined
+  }
+  if (isOpen && submissionId) {
+    void refreshCompletionSubmission()
+    completionGradeRefreshTimer = window.setInterval(() => { void refreshCompletionSubmission() }, 4000)
+  }
 })
 
 async function loadLeaderboard() {
-  const [usersResult, progressResult] = await Promise.allSettled([
-    userApi.getStudents(),
+  if (props.user.role !== 'student') return
+  const [usersResult, progressResult, ownSubmissionsResult] = await Promise.allSettled([
+    userApi.getUsers(),
     taskApi.getTaskProgress(props.classroom.id),
+    taskApi.getMySubmissions(props.classroom.id),
   ])
-  students.value = usersResult.status === 'fulfilled' ? usersResult.value : [props.user]
-  taskSubmissions.value = progressResult.status === 'fulfilled' ? progressResult.value : []
+  usersById.value = new Map((usersResult.status === 'fulfilled' ? usersResult.value : []).map((user) => [user.id, user]))
+  taskSubmissions.value = [
+    ...(progressResult.status === 'fulfilled' ? progressResult.value : []),
+    ...(ownSubmissionsResult.status === 'fulfilled' ? ownSubmissionsResult.value.map(mapOwnSubmission) : []),
+  ]
   if (usersResult.status === 'rejected') console.warn('Could not load the student directory.', usersResult.reason)
-  if (progressResult.status === 'rejected') console.warn('Could not load task progress or submissions.', progressResult.reason)
+  if (progressResult.status === 'rejected') console.warn('Could not load task progress.', progressResult.reason)
+  if (ownSubmissionsResult.status === 'rejected') console.warn('Could not load the current student submissions.', ownSubmissionsResult.reason)
 }
 
 async function refreshTaskSubmissions() {
+  if (props.user.role !== 'student') return
+  const [progressResult, ownSubmissionsResult] = await Promise.allSettled([
+    taskApi.getTaskProgress(props.classroom.id),
+    taskApi.getMySubmissions(props.classroom.id),
+  ])
+  if (progressResult.status === 'fulfilled' || ownSubmissionsResult.status === 'fulfilled') {
+    taskSubmissions.value = [
+      ...(progressResult.status === 'fulfilled' ? progressResult.value : []),
+      ...(ownSubmissionsResult.status === 'fulfilled' ? ownSubmissionsResult.value.map(mapOwnSubmission) : []),
+    ]
+  }
+  if (progressResult.status === 'rejected') console.warn('Could not refresh task progress.', progressResult.reason)
+  if (ownSubmissionsResult.status === 'rejected') console.warn('Could not refresh the current student submissions.', ownSubmissionsResult.reason)
+}
+
+async function refreshCompletionSubmission() {
+  const currentSubmission = savedSubmission.value
+  if (props.user.role !== 'student' || !showCompletion.value || !currentSubmission || isRefreshingCompletionGrade) return
+
+  isRefreshingCompletionGrade = true
   try {
-    taskSubmissions.value = await taskApi.getTaskSubmissions(props.classroom.id)
+    const submissions = await taskApi.getMySubmissions(props.classroom.id)
+    const latestSubmission = submissions.find((submission) => submission.id === currentSubmission.id)
+      ?? [...submissions].sort((first, second) => Date.parse(second.submitted_at) - Date.parse(first.submitted_at))[0]
+    if (!latestSubmission) return
+
+    const refreshedSubmission: TaskSubmission = {
+      ...latestSubmission,
+      score_points: latestSubmission.score_points ?? currentSubmission.score_points,
+      grade: latestSubmission.grade ?? currentSubmission.grade ?? null,
+      comment: latestSubmission.comment ?? latestSubmission.feedback ?? currentSubmission.comment ?? currentSubmission.feedback ?? null,
+      feedback: latestSubmission.feedback ?? latestSubmission.comment ?? currentSubmission.feedback ?? currentSubmission.comment ?? null,
+      graded_at: latestSubmission.graded_at ?? currentSubmission.graded_at ?? null,
+    }
+    savedSubmission.value = refreshedSubmission
+    taskSubmissions.value = [
+      ...taskSubmissions.value.filter((submission) => submission.student_id !== props.user.id),
+      mapOwnSubmission(refreshedSubmission),
+    ]
   } catch (error) {
-    console.warn('Could not refresh task submissions; keeping the last available leaderboard.', error)
+    console.warn('Could not refresh the completion grade.', error)
+  } finally {
+    isRefreshingCompletionGrade = false
   }
 }
 
 onUnmounted(() => {
   if (timer !== undefined) window.clearInterval(timer)
   if (leaderboardRefreshTimer !== undefined) window.clearInterval(leaderboardRefreshTimer)
+  if (completionGradeRefreshTimer !== undefined) window.clearInterval(completionGradeRefreshTimer)
 })
 
 function formatTime(seconds: number): string {
@@ -446,7 +478,7 @@ async function checkSolution() {
     && assembledIds.every((blockId, index) => blockId === challenge.value.answer[index])
 
   if (!isCorrect) {
-    console.debug('Expected vs Assembled:', challenge.value.answer, assembledIds)
+    console.info('[Impuls] Validating blocks:', { assembled: assembledIds, expected: challenge.value.answer })
     feedbackType.value = 'error'
     feedback.value = 'Aún no está en el orden esperado. Revisa qué bloque debe preparar cada acción; Aina te enviará una pista.'
     try {
@@ -498,20 +530,7 @@ async function finalizeCompletion() {
   try {
     const submission = await taskApi.submitTask(props.classroom.id, { answers: completedAnswers.value })
     savedSubmission.value = submission
-    const record: TeacherTaskSubmission = {
-      id: submission.id,
-      student_id: props.user.id,
-      student_name: props.user.name,
-      student_email: props.user.email,
-      attempt_number: submission.attempt_number,
-      submitted_at: submission.submitted_at,
-      grading_status: submission.grading_status,
-      score_points: submission.score_points,
-      points_added: submission.points_added,
-      feedback: submission.feedback ?? null,
-      answers: submission.answers.map((answer) => ({ ...answer, is_correct: null, feedback: answer.feedback ?? null })),
-    }
-    taskSubmissions.value = [...taskSubmissions.value.filter((entry) => entry.student_email.toLowerCase() !== props.user.email.toLowerCase()), record]
+    taskSubmissions.value = [...taskSubmissions.value.filter((entry) => entry.student_id !== props.user.id), mapOwnSubmission(submission)]
   } catch (error) {
     console.error('Could not save task submission.', error)
     submissionError.value = 'No se pudo guardar tu entrega. Comprueba la conexión e inténtalo de nuevo.'
@@ -542,8 +561,8 @@ async function finalizeCompletion() {
         <ol class="leaderboard-list">
           <li v-for="(entry, index) in leaderboard" :key="entry.id" :class="['leaderboard-entry', { 'is-current-student': entry.isCurrent }]">
             <span class="leaderboard-rank">{{ String(index + 1).padStart(2, '0') }}</span><span class="leaderboard-avatar">{{ entry.initials }}</span>
-            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completed }}/4 retos</span><span>{{ entry.score }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${entry.completed * 25}%` }"></span></div></div>
-            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.isCurrent ? 'En curso' : 'Sin entrega' }}</span>
+            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/4 retos</span><span>{{ entry.points }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${entry.completedChallenges * 25}%` }"></span></div></div>
+            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.completedChallenges >= 4 ? 'Completado' : 'En curso' }}</span>
           </li>
         </ol>
         <p v-if="!leaderboard.length" class="leaderboard-empty">Aún no hay alumnos con entregas en este reto.</p>
@@ -583,7 +602,7 @@ async function finalizeCompletion() {
 
     <ProfileModal v-if="showProfile" :user="user" @close="showProfile = false" @logout="emit('logout')" @update-name="emit('updateName', $event)" />
     <div v-if="showHelp" class="modal-backdrop" role="presentation" @click.self="showHelp = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="chat-help-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showHelp = false"><X :size="18" /></button><span class="welcome-kicker">AYUDA PARA AVANZAR</span><h2 id="chat-help-title">Tu espacio de retos</h2><p>Construye una solución visual y revisa cómo colaboran los bloques, paso a paso.</p><ul class="utility-list"><li>Pulsa un bloque para añadirlo o arrástralo para colocarlo en el lugar adecuado.</li><li>Pulsa un bloque de tu secuencia para quitarlo y vuelve a ordenar cuando quieras.</li><li>Aina te dará preguntas y pistas para que descubras la lógica sin resolver el reto por ti.</li></ul><div class="utility-actions"><button class="button button-primary" type="button" @click="showHelp = false">Volver al reto</button></div></section></div>
-    <div v-if="showCompletion" class="modal-backdrop completion-backdrop" role="presentation"><section class="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div class="completion-confetti"><Sparkles :size="25" /></div><span class="welcome-kicker">¡LO HAS CONSEGUIDO!</span><h2 id="completion-title">¡Has completado todos los retos!</h2><p>Tu nota aparece cuando el servidor haya evaluado la entrega.</p><div class="final-grade"><strong>{{ finalGrade === null ? '—' : finalGrade.toFixed(1) }}</strong><span>/ 10</span><small>{{ savedSubmission ? gradeLabel : 'Entrega sin guardar' }}</small></div><div class="completion-stats"><div><strong>{{ savedSubmission?.score_points ?? '—' }}</strong><span>puntos guardados</span></div><div><strong>{{ timerLabel }}</strong><span>tiempo en el reto</span></div><div><strong>{{ solvedCount }}/4</strong><span>retos superados</span></div></div><ol class="completion-steps"><li v-for="(item, index) in challenges" :key="item.title"><span><Check :size="15" /></span><strong>Reto {{ index + 1 }}</strong><small>{{ item.title }}</small></li></ol><p v-if="submissionError" class="exercise-feedback feedback-error" role="alert">{{ submissionError }}</p><button class="button button-primary completion-finish" type="button" :disabled="submitting" @click="finalizeCompletion">{{ submitting ? 'Guardando entrega...' : savedSubmission ? 'Finalizar y ver mis clases' : 'Guardar entrega y consultar nota' }}</button></section></div>
+    <div v-if="showCompletion" class="modal-backdrop completion-backdrop" role="presentation"><section class="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div class="completion-confetti"><Sparkles :size="25" /></div><span class="welcome-kicker">¡LO HAS CONSEGUIDO!</span><h2 id="completion-title">¡Has completado todos los retos!</h2><p>{{ finalGrade === null ? 'Tu nota aparece cuando el servidor haya evaluado la entrega.' : 'Tu profesor ya ha evaluado la entrega.' }}</p><p v-if="teacherComment" class="completion-teacher-feedback">Comentario de tu profesor: «{{ teacherComment }}»</p><div class="final-grade"><strong>{{ finalGrade === null ? '—' : finalGrade.toFixed(1) }}</strong><span>/ 10</span><small>{{ savedSubmission ? gradeLabel : 'Entrega sin guardar' }}</small></div><div class="completion-stats"><div><strong>{{ savedSubmission?.score_points ?? '—' }}</strong><span>puntos guardados</span></div><div><strong>{{ timerLabel }}</strong><span>tiempo en el reto</span></div><div><strong>{{ solvedCount }}/4</strong><span>retos superados</span></div></div><ol class="completion-steps"><li v-for="(item, index) in challenges" :key="item.title"><span><Check :size="15" /></span><strong>Reto {{ index + 1 }}</strong><small>{{ item.title }}</small></li></ol><p v-if="submissionError" class="exercise-feedback feedback-error" role="alert">{{ submissionError }}</p><button class="button button-primary completion-finish" type="button" :disabled="submitting" @click="finalizeCompletion">{{ submitting ? 'Guardando entrega...' : savedSubmission ? 'Finalizar y ver mis clases' : 'Guardar entrega y consultar nota' }}</button></section></div>
   </main>
 </template>
 
@@ -1007,4 +1026,13 @@ async function finalizeCompletion() {
   .exercise-prompt, .objective-note { font-size: 15px; }
   .message-bubble, .tutor-quick-questions button, .composer-form input { font-size: 15px; }
 }
+.completion-modal { width: min(100%, 560px); }
+.completion-modal h2 { font-size: 2rem; font-weight: 800; line-height: 1.2; }
+.completion-modal > p:not(.exercise-feedback) { font-size: 1.05rem; line-height: 1.5; }
+.completion-modal > .completion-teacher-feedback { margin-top: 8px; color: #3f6b52; font-weight: 650; }
+.completion-modal .final-grade strong { font-size: 2.25rem; font-weight: 800; }
+.completion-modal .final-grade small { font-size: .95rem; font-weight: 750; }
+.completion-modal .completion-stats strong { font-size: 1.15rem; }
+.completion-modal .completion-stats span { font-size: .9rem; }
+.completion-modal .completion-steps strong, .completion-modal .completion-steps small { font-size: .9rem; }
 </style>

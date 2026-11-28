@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Code2, Sparkles, X } from 'lucide-vue-next'
 import type { Classroom, ClassStatus, User } from '../services/api'
 import { parseTaskDescription, taskApi, type Task, type TaskSubmission } from '../services/api'
@@ -24,24 +24,38 @@ const toastMessage = ref('')
 const notificationItems = ref<{ id: string; title: string; detail: string; read: boolean }[]>([])
 const visibleClasses = computed(() => classes.value.filter((classroom) => classroom.status === selectedTab.value))
 const unreadCount = computed(() => notificationItems.value.filter((item) => !item.read).length)
+let submissionRefreshTimer: number | undefined
+let isRefreshingSubmissions = false
 
-onMounted(() => { void loadClasses() })
+onMounted(() => {
+  void loadClasses()
+  submissionRefreshTimer = window.setInterval(() => { void refreshCompletedSubmissions() }, 6000)
+})
+
+onUnmounted(() => {
+  if (submissionRefreshTimer !== undefined) window.clearInterval(submissionRefreshTimer)
+})
 
 async function loadClasses() {
   loading.value = true
   loadError.value = ''
   try {
     const tasks = await taskApi.getTasks()
-    const submissionsByTask = await Promise.all(tasks.map(async (task) => {
+    const submissionsByTask = props.user.role === 'student' ? await Promise.all(tasks.map(async (task) => {
       try {
         return [task.id, await taskApi.getMySubmissions(task.id)] as const
       } catch (error) {
         console.warn(`Could not load submissions for task ${task.id}.`, error)
         return [task.id, [] as TaskSubmission[]] as const
       }
-    }))
+    })) : []
     const submissions = new Map(submissionsByTask)
     classes.value = tasks.map((task) => mapTaskToClassroom(task, submissions.get(task.id) ?? []))
+    for (const task of tasks) {
+      const taskSubmissions = submissions.get(task.id) ?? []
+      const latestSubmission = getLatestSubmission(taskSubmissions)
+      if (latestSubmission) updateGradeNotification(task.id, task.title, task.total_points, latestSubmission)
+    }
   } catch (error) {
     console.error('Could not load student tasks.', error)
     loadError.value = 'No se pudieron cargar tus clases. Inténtalo de nuevo.'
@@ -51,9 +65,8 @@ async function loadClasses() {
 }
 
 function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroom {
-  const latestSubmission = [...submissions].sort((first, second) => Date.parse(second.submitted_at) - Date.parse(first.submitted_at))[0]
-  const score = latestSubmission?.score_points ?? null
-  const grade = score !== null && task.total_points > 0 ? Number((score / task.total_points * 10).toFixed(1)) : undefined
+  const latestSubmission = getLatestSubmission(submissions)
+  const grade = latestSubmission ? getSubmissionGrade(latestSubmission, task.total_points) : null
   const description = parseTaskDescription(task.description)
   const objective = description.course || task.exercises[0]?.learning_objective || 'Programación'
   return {
@@ -65,10 +78,83 @@ function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroo
     progress: submissions.length ? 100 : 0,
     duration: `${task.exercises.length} retos`,
     category: objective,
-    ...(grade === undefined ? {} : { grade }),
+    ...(grade === null ? {} : { grade }),
+    ...(latestSubmission?.grading_status ? { gradingStatus: latestSubmission.grading_status.toLowerCase() } : {}),
+    ...((latestSubmission?.comment ?? latestSubmission?.feedback) ? { teacherComment: latestSubmission.comment ?? latestSubmission.feedback ?? undefined } : {}),
+    ...(latestSubmission?.graded_at ? { gradedAt: latestSubmission.graded_at } : {}),
     totalPoints: task.total_points,
     dueAt: task.due_at,
     exercises: task.exercises,
+  }
+}
+
+function getLatestSubmission(submissions: TaskSubmission[]): TaskSubmission | undefined {
+  return [...submissions].sort((first, second) => Date.parse(second.submitted_at) - Date.parse(first.submitted_at))[0]
+}
+
+function getSubmissionGrade(submission: TaskSubmission, totalPoints: number): number | null {
+  if (submission.grade !== null && submission.grade !== undefined) return submission.grade
+  const score = submission.score_points
+  return score !== null && totalPoints > 0 ? Number((score / totalPoints * 10).toFixed(1)) : null
+}
+
+function formatGrade(grade: number): string {
+  return Number.isInteger(grade) ? String(grade) : grade.toFixed(1)
+}
+
+function updateGradeNotification(taskId: string, taskTitle: string, totalPoints: number, submission: TaskSubmission) {
+  const grade = getSubmissionGrade(submission, totalPoints)
+  const comment = submission.comment ?? submission.feedback ?? null
+  if (grade === null && !comment) return
+
+  const id = `${taskId}:${submission.id}`
+  const existing = notificationItems.value.find((item) => item.id === id)
+  const details = [grade === null ? null : `${formatGrade(grade)} / 10`, comment ? `«${comment}»` : null]
+    .filter((detail): detail is string => detail !== null)
+  notificationItems.value = [
+    {
+      id,
+      title: grade === null ? `Comentario recibido en ${taskTitle}` : `Calificación recibida en ${taskTitle}`,
+      detail: details.join(' — '),
+      read: existing?.read ?? false,
+    },
+    ...notificationItems.value.filter((item) => item.id !== id),
+  ].slice(0, 20)
+}
+
+async function refreshCompletedSubmissions() {
+  if (props.user.role !== 'student') return
+  const completedClasses = classes.value.filter((classroom) => classroom.status === 'completed')
+  if (!completedClasses.length || isRefreshingSubmissions) return
+
+  isRefreshingSubmissions = true
+  try {
+    const refreshed = await Promise.all(completedClasses.map(async (classroom) => {
+      try {
+        return [classroom, await taskApi.getMySubmissions(classroom.id)] as const
+      } catch (error) {
+        console.warn(`Could not refresh submissions for task ${classroom.id}.`, error)
+        return [classroom, null] as const
+      }
+    }))
+
+    for (const [classroom, submissions] of refreshed) {
+      if (!submissions?.length) continue
+      const latestSubmission = getLatestSubmission(submissions)
+      if (!latestSubmission) continue
+      const grade = getSubmissionGrade(latestSubmission, classroom.totalPoints ?? 0)
+      const comment = latestSubmission.comment ?? latestSubmission.feedback ?? undefined
+      classes.value = classes.value.map((current) => current.id !== classroom.id ? current : {
+        ...current,
+        ...(grade === null ? { grade: undefined } : { grade }),
+        gradingStatus: latestSubmission.grading_status.toLowerCase(),
+        teacherComment: comment ?? undefined,
+        gradedAt: latestSubmission.graded_at ?? undefined,
+      })
+      updateGradeNotification(classroom.id, classroom.title, classroom.totalPoints ?? 0, latestSubmission)
+    }
+  } finally {
+    isRefreshingSubmissions = false
   }
 }
 
@@ -111,7 +197,7 @@ function goHome() {
       <div v-else-if="visibleClasses.length" class="student-class-grid">
         <article v-for="(classroom, index) in visibleClasses" :key="classroom.id" :class="['student-class-card', `class-art-${index + 1}`, { 'is-completed': classroom.status === 'completed' }]">
           <div class="class-card-visual"><div class="visual-shape shape-back"></div><div class="visual-shape shape-front"></div><div class="visual-icon"><Code2 v-if="index === 0" :size="29" /><span v-else-if="classroom.status === 'completed'">✦</span><span v-else>↗</span></div><span class="visual-chip">{{ classroom.category }}</span><span v-if="classroom.status === 'completed'" class="completed-stamp"><Check :size="15" /></span><span v-else class="visual-stars">✦ &nbsp;·&nbsp; ✦</span></div>
-          <div class="class-card-content"><div class="class-card-meta"><span>{{ classroom.course }}</span><span><Clock3 :size="13" /> {{ classroom.duration }}</span></div><h3>{{ classroom.title }}</h3><p>{{ classroom.subtitle }}</p><div v-if="classroom.status === 'completed'" class="completed-progress"><span><span></span></span><small v-if="classroom.grade !== undefined" class="grade-badge">Nota: {{ classroom.grade.toFixed(1) }}/10</small><small v-else>Pendiente de evaluación</small></div><button v-else class="class-card-cta" type="button" @click="emit('openClass', classroom)">Ver el reto <ArrowRight :size="16" /></button></div>
+          <div class="class-card-content"><div class="class-card-meta"><span>{{ classroom.course }}</span><span><Clock3 :size="13" /> {{ classroom.duration }}</span></div><h3>{{ classroom.title }}</h3><p>{{ classroom.subtitle }}</p><footer v-if="classroom.status === 'completed'" class="class-card-footer"><div class="completed-progress"><span><span></span></span><small v-if="classroom.grade !== undefined && classroom.grade !== null || classroom.gradingStatus === 'graded'" class="grade-badge">Nota: {{ classroom.grade === undefined || classroom.grade === null ? '—' : formatGrade(classroom.grade) }} / 10</small><small v-else>Pendiente de evaluación</small></div><p v-if="classroom.teacherComment" class="class-grade-comment">«{{ classroom.teacherComment }}»</p></footer><button v-else class="class-card-cta" type="button" @click="emit('openClass', classroom)">Ver el reto <ArrowRight :size="16" /></button></div>
         </article>
       </div>
       <div v-else-if="!loadError && !loading" class="empty-state"><span class="empty-icon">✦</span><h3>{{ selectedTab === 'pending' ? 'No tienes retos pendientes' : 'Aún no has entregado ningún reto' }}</h3><p>{{ selectedTab === 'pending' ? 'Cuando tu profesor publique una actividad, aparecerá aquí.' : 'Tus entregas y notas aparecerán aquí.' }}</p></div>
