@@ -8,7 +8,7 @@ import {
   removeBlockAtPath,
   reorderBlockAtPath,
   type ScratchBlockNode,
-} from '../scratchBlocks.ts'
+} from '../scratchBlocks'
 
 function block(id: string, shape: ScratchBlockNode['shape'] = 'motion', children: ScratchBlockNode[] = []): ScratchBlockNode {
   return { id, label: id, hint: id, color: 'blue', shape, children }

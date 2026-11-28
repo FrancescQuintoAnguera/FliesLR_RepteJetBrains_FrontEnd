@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createProgramRepresentation, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api.ts'
+import { createProgramRepresentation, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
 
 test('task and user requests use the backend routes, bearer token, and schema payloads', async () => {
   const calls: Array<{ url: string; method: string; authorization: string | null; body: string | null }> = []
