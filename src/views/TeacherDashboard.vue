@@ -168,16 +168,18 @@ async function loadDashboard() {
 }
 
 async function loadSubmissions(taskId: string) {
-  const taskSubmissions = taskId ? await taskApi.getTaskSubmissions(taskId) : []
+  if (props.user.role !== 'teacher') return
+  const taskSubmissions = taskId ? await taskApi.getTaskSubmissions(taskId, props.user.role) : []
   if (taskId !== activeClassId.value) return
   submissions.value = taskSubmissions
   selectedStudentId.value = latestSubmissionId()
 }
 
 async function refreshSubmissions(taskId: string) {
+  if (props.user.role !== 'teacher') return
   const selectedSubmissionId = selectedStudentId.value
   try {
-    const taskSubmissions = await taskApi.getTaskSubmissions(taskId)
+    const taskSubmissions = await taskApi.getTaskSubmissions(taskId, props.user.role)
     if (taskId !== activeClassId.value) return
     submissions.value = taskSubmissions
     selectedStudentId.value = taskSubmissions.some((submission) => submission.id === selectedSubmissionId)
@@ -213,9 +215,9 @@ function formatSubmittedAt(value: string) {
 
 const exerciseTemplates: (ExerciseDraft & { blocks: string[] })[] = [
   { title: 'El robot que nunca se detiene', prompt: 'Guía a Bit por el pasillo, gira si detecta un obstáculo y después avanza.', objective: 'Repite la comprobación; si hay obstáculo, gira y después avanza.', blocks: ['start', 'repeat', 'obstacle', 'turn', 'move'] },
-  { title: 'Una condición para las plantas', prompt: 'Comprueba la humedad y riega solo las plantas secas.', objective: 'Condicionales', blocks: ['start', 'check', 'dry', 'water', 'point'] },
-  { title: '¿Cuántos puntos aparecerán?', prompt: 'Inicializa el marcador, repite el cambio y muestra el resultado.', objective: 'Variables y repeticiones', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
-  { title: 'El camino hasta la bandera', prompt: 'Ayuda a Bit a llegar a la bandera sin chocar con la roca.', objective: 'Secuencias y detección', blocks: ['start', 'move', 'obstacle', 'jump', 'turn'] },
+  { title: 'Una condición para las plantas', prompt: 'Al iniciar, repite 5 veces: lee la humedad y, si la planta está seca, riégala; después espera 1 segundo.', objective: 'Ordena los bloques para iniciar, repetir cinco veces, leer la humedad, regar solo si está seca y esperar 1 segundo.', blocks: ['start', 'repeat', 'check', 'dry', 'water', 'wait'] },
+  { title: '¿Cuántos puntos aparecerán?', prompt: 'Inicializa el marcador en 2, suma 2 puntos durante tres repeticiones y muestra el resultado al terminar.', objective: 'Pon los puntos a 2, repite tres veces la suma de 2 puntos y muestra el resultado al final.', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
+  { title: 'El camino hasta la bandera', prompt: 'Ayuda a Bit a llegar a la bandera: avanza, salta si encuentra la roca y gira hacia la meta.', objective: 'Bit debe avanzar, comprobar si hay una roca, saltarla y girar hacia la bandera.', blocks: ['start', 'move', 'obstacle', 'jump', 'turn'] },
 ]
 
 newClassExercises.value = exerciseTemplates.map(({ title, prompt, objective }) => ({ title, prompt, objective }))
