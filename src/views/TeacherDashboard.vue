@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Code2, Copy, Download, Edit3, Filter, GraduationCap, MessageCircle, Plus, Search, Settings2, Sparkles, Users, X } from 'lucide-vue-next'
 import type { StudentStatus, Task, TaskGradePayload, TaskWritePayload, TeacherTaskSubmission, User } from '../services/api'
-import { createProgramRepresentation, taskApi, userApi } from '../services/api'
+import { createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 
 type SubmissionStudent = {
@@ -22,6 +22,7 @@ type SubmissionStudent = {
 }
 
 type ManagedTask = { id: string; title: string; subtitle: string; course: string; code: string; icon: string; isNew: false }
+type ExerciseDraft = { title: string; prompt: string; objective: string }
 
 const props = defineProps<{ user: User }>()
 const emit = defineEmits<{
@@ -53,13 +54,17 @@ const currentCenter = computed(() => props.user.group || 'Centro educativo')
 const classFilter = ref('')
 const editingClassId = ref('')
 const editingClassTitle = ref('')
+const editingClassCourse = ref('')
+const editingClassStatement = ref('')
 const selectedStatus = ref<'all' | 'active' | 'completed'>('all')
 const sortByName = ref(false)
 const toastMessage = ref('')
 const newClassTitle = ref('')
 const newClassCourse = ref('')
+const newClassStatement = ref('')
 const classCreated = ref(false)
 const creatingClass = ref(false)
+const newClassExercises = ref<ExerciseDraft[]>([])
 const searchQuery = ref('')
 const gradeInput = ref(0)
 const gradeFeedback = ref('')
@@ -67,8 +72,8 @@ const unreadCount = 0
 const classroomOptions = computed<ManagedTask[]>(() => tasks.value.map((task) => ({
   id: task.id,
   title: task.title,
-  subtitle: task.description,
-  course: task.exercises[0]?.learning_objective || 'Programación',
+  subtitle: parseTaskDescription(task.description).statement,
+  course: parseTaskDescription(task.description).course || task.exercises[0]?.learning_objective || 'Programación',
   code: task.id,
   icon: '✦',
   isNew: false,
@@ -207,31 +212,33 @@ function formatSubmittedAt(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })
 }
 
-const exerciseTemplates = [
-  { title: 'El robot que nunca se detiene', prompt: 'Guía a Bit por el pasillo con una secuencia de bloques.', objective: 'Bucles y condiciones', blocks: ['start', 'repeat', 'obstacle', 'move', 'turn'] },
+const exerciseTemplates: (ExerciseDraft & { blocks: string[] })[] = [
+  { title: 'El robot que nunca se detiene', prompt: 'Guía a Bit por el pasillo, gira si detecta un obstáculo y después avanza.', objective: 'Repite la comprobación; si hay obstáculo, gira y después avanza.', blocks: ['start', 'repeat', 'obstacle', 'turn', 'move'] },
   { title: 'Una condición para las plantas', prompt: 'Comprueba la humedad y riega solo las plantas secas.', objective: 'Condicionales', blocks: ['start', 'check', 'dry', 'water', 'point'] },
   { title: '¿Cuántos puntos aparecerán?', prompt: 'Inicializa el marcador, repite el cambio y muestra el resultado.', objective: 'Variables y repeticiones', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
   { title: 'El camino hasta la bandera', prompt: 'Ayuda a Bit a llegar a la bandera sin chocar con la roca.', objective: 'Secuencias y detección', blocks: ['start', 'move', 'obstacle', 'jump', 'turn'] },
 ]
 
-function makeTaskPayload(title: string, course: string, task?: Task): TaskWritePayload {
-  const exercises = task?.exercises.map((exercise) => ({
+newClassExercises.value = exerciseTemplates.map(({ title, prompt, objective }) => ({ title, prompt, objective }))
+
+function makeTaskPayload(title: string, course: string, statement: string, task?: Task): TaskWritePayload {
+  const exercises = task ? task.exercises.map((exercise) => ({
     title: exercise.title,
     learning_objective: exercise.learning_objective,
     prompt: exercise.prompt,
     points: exercise.points,
     ...(exercise.starter_representation ? { starter_representation: exercise.starter_representation } : {}),
     reference_representation: exercise.reference_representation ?? createProgramRepresentation([]),
-  })) ?? exerciseTemplates.map((exercise) => ({
-    title: exercise.title,
-    learning_objective: course || exercise.objective,
-    prompt: exercise.prompt,
+  })) : newClassExercises.value.map((exercise, index) => ({
+    title: exercise.title.trim(),
+    learning_objective: exercise.objective.trim() || course || 'Programación',
+    prompt: exercise.prompt.trim(),
     points: 25,
-    reference_representation: createProgramRepresentation(exercise.blocks),
+    reference_representation: createProgramRepresentation(exerciseTemplates[index]?.blocks ?? []),
   }))
   return {
     title,
-    description: course || 'Reto de programación con bloques.',
+    description: serializeTaskDescription({ course, statement }),
     total_points: exercises.reduce((total, exercise) => total + exercise.points, 0),
     due_at: task?.due_at ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     exercises,
@@ -240,10 +247,12 @@ function makeTaskPayload(title: string, course: string, task?: Task): TaskWriteP
 
 async function createClass() {
   const title = newClassTitle.value.trim()
-  if (!title || creatingClass.value) return
+  const course = newClassCourse.value.trim()
+  const statement = newClassStatement.value.trim()
+  if (!title || !statement || creatingClass.value) return
   creatingClass.value = true
   try {
-    const task = await taskApi.createTask(makeTaskPayload(title, newClassCourse.value.trim()))
+    const task = await taskApi.createTask(makeTaskPayload(title, course, statement))
     tasks.value = [...tasks.value, task]
     activeClassId.value = task.id
     submissions.value = []
@@ -251,6 +260,8 @@ async function createClass() {
     classCreated.value = true
     newClassTitle.value = ''
     newClassCourse.value = ''
+    newClassStatement.value = ''
+    newClassExercises.value = exerciseTemplates.map(({ title: exerciseTitle, prompt, objective }) => ({ title: exerciseTitle, prompt, objective }))
     showToast('El reto se ha guardado en el servidor.')
     window.setTimeout(() => {
       classCreated.value = false
@@ -294,18 +305,30 @@ function resetClassOverview() {
 
 async function saveManagedClass(item: ManagedTask) {
   const title = editingClassTitle.value.trim()
-  if (!title) return
+  const course = editingClassCourse.value.trim()
+  const statement = editingClassStatement.value.trim()
+  if (!title || !statement) return
   const task = tasks.value.find((classItem) => classItem.id === item.id)
   if (!task) return
   try {
-    const updated = await taskApi.updateTask(task.id, makeTaskPayload(title, task.description, task))
+    const updated = await taskApi.updateTask(task.id, makeTaskPayload(title, course, statement, task))
     tasks.value = tasks.value.map((classItem) => classItem.id === updated.id ? updated : classItem)
     editingClassId.value = ''
-    showToast('Se ha actualizado el nombre del reto.')
+    showToast('Se han actualizado el reto y su enunciado.')
   } catch (error) {
     console.error('Could not update task.', error)
     showToast('No se pudo actualizar el reto.')
   }
+}
+
+function beginEditingClass(item: ManagedTask) {
+  const task = tasks.value.find((classItem) => classItem.id === item.id)
+  if (!task) return
+  const content = parseTaskDescription(task.description)
+  editingClassId.value = item.id
+  editingClassTitle.value = item.title
+  editingClassCourse.value = content.course
+  editingClassStatement.value = content.statement
 }
 
 function selectStudent(student: SubmissionStudent) {
@@ -399,7 +422,7 @@ function exportSummary() {
 
             <section class="student-conversation"><template v-if="selectedStudent"><div class="conversation-header"><div class="conversation-person"><span :class="['avatar', selectedStudent.status === 'stuck' ? 'avatar-amber' : 'avatar-lilac']">{{ selectedStudent.initials }}</span><span><strong>{{ selectedStudent.name }}</strong><small><i :class="['status-indicator', statusClass(selectedStudent.status)]"><i></i></i> {{ statusNames[selectedStudent.status] }} <span>· {{ selectedStudent.email }}</span></small></span></div><div class="conversation-actions"><span class="conversation-timer"><Clock3 :size="13" /> {{ selectedStudent.elapsed }}</span><div class="popover-anchor"><button type="button" aria-label="Acciones para la entrega" :aria-expanded="showChatMenu" @click="showChatMenu = !showChatMenu"><span>···</span></button><div v-if="showChatMenu" class="ui-popover compact-menu"><button type="button" @click="showGradeForm = true; showChatMenu = false"><Check :size="15" /> Poner nota y desbloquear</button><button type="button" @click="exportSubmission"><Download :size="15" /> Exportar entrega</button></div></div></div></div>
               <div class="conversation-context"><span class="context-spark">✦</span><span><strong>{{ activeClass.title }}</strong><small>Entrega {{ selectedSubmission?.attempt_number }} · enviada el {{ selectedStudent.elapsed }}</small></span><button type="button" aria-label="Ver enunciado del reto" :aria-expanded="showChallengeDetails" @click="showChallengeDetails = !showChallengeDetails"><CircleHelp :size="15" /></button></div>
-              <div v-if="showChallengeDetails" class="challenge-context-banner"><CircleHelp :size="17" /><div><strong>Descripción del reto</strong><div>{{ activeTask?.description || 'Sin descripción disponible.' }}</div></div></div>
+              <div v-if="showChallengeDetails" class="challenge-context-banner"><CircleHelp :size="17" /><div><strong>Descripción del reto</strong><div>{{ activeTask ? parseTaskDescription(activeTask.description).statement : 'Sin descripción disponible.' }}</div></div></div>
               <div class="conversation-messages"><div class="conversation-day"><span></span><small>ENTREGA · {{ selectedStudent.group }}</small><span></span></div><div v-for="(answer, index) in selectedStudent.answers" :key="answer.exercise_id" class="conversation-message conversation-student"><div class="conversation-message-body"><span class="conversation-author">Ejercicio {{ index + 1 }}</span><div class="conversation-bubble">{{ answer.representation.nodes.map((node) => node.type).join(' → ') || 'Sin bloques' }}</div><small>{{ answer.points_awarded }} puntos · {{ answer.is_correct === null ? 'Pendiente de revisión' : answer.is_correct ? 'Correcto' : 'Necesita revisión' }}</small></div></div><p v-if="selectedSubmission?.feedback" class="submission-feedback">{{ selectedSubmission.feedback }}</p><p v-if="!selectedStudent.answers.length" class="no-students">Esta entrega no contiene respuestas.</p></div>
               <div v-if="showGradeForm" class="intervention-composer"><div class="intervention-composer-heading"><span class="intervention-note"><span class="live-mini-dot"></span> Calificación manual</span><button type="button" @click="showGradeForm = false">Cancelar</button></div><form @submit.prevent="unlockStudent"><label for="submission-grade">NOTA SOBRE 10</label><input id="submission-grade" v-model.number="gradeInput" type="number" min="0" max="10" step="0.1" required /><label for="grade-feedback">COMENTARIO</label><textarea id="grade-feedback" v-model="gradeFeedback" rows="2" placeholder="Comentario para el alumno (opcional)"></textarea><button type="submit" aria-label="Guardar nota y desbloquear" :disabled="grading"><Check :size="16" /><span>{{ grading ? 'Guardando...' : 'Guardar nota y desbloquear' }}</span></button></form></div>
               <div v-else class="intervention-prompt"><span><Sparkles :size="15" /> La entrega se ha guardado en el servidor.</span><button type="button" @click="showGradeForm = true">Poner nota <ArrowRight :size="14" /></button></div>
@@ -411,9 +434,9 @@ function exportSummary() {
       </div>
     </section>
 
-    <div v-if="showClassModal" class="modal-backdrop" role="presentation" @click.self="showClassModal = false"><section class="new-class-modal" role="dialog" aria-modal="true" aria-labelledby="new-class-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showClassModal = false"><X :size="18" /></button><div class="new-class-art"><BookOpen :size="23" /></div><span class="welcome-kicker">UN NUEVO ESPACIO PARA APRENDER</span><h2 id="new-class-title">Crea un reto<span class="heading-period">.</span></h2><p>El reto y sus cuatro ejercicios se guardarán en la base de datos.</p><form class="new-class-form" @submit.prevent="createClass"><label for="class-title">NOMBRE DEL RETO</label><input id="class-title" v-model="newClassTitle" maxlength="160" placeholder="p. ej., La aventura de los bucles" required /><label for="class-course">TEMA O ÁREA</label><input id="class-course" v-model="newClassCourse" maxlength="4000" placeholder="p. ej., Pensamiento lógico" /><button class="button button-primary" type="submit" :disabled="creatingClass"><Check v-if="classCreated" :size="16" /><Plus v-else :size="16" /> {{ classCreated ? '¡Reto creado!' : creatingClass ? 'Guardando...' : 'Crear reto' }}</button></form><div class="new-class-code-hint"><span>✦</span> El servidor asignará el identificador de la actividad.</div></section></div>
+    <div v-if="showClassModal" class="modal-backdrop" role="presentation" @click.self="showClassModal = false"><section class="new-class-modal" role="dialog" aria-modal="true" aria-labelledby="new-class-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showClassModal = false"><X :size="18" /></button><div class="new-class-art"><BookOpen :size="23" /></div><span class="welcome-kicker">UN NUEVO ESPACIO PARA APRENDER</span><h2 id="new-class-title">Crea un reto<span class="heading-period">.</span></h2><p>Escribe el enunciado general y personaliza las instrucciones de cada ejercicio.</p><form class="new-class-form" @submit.prevent="createClass"><label for="class-title">NOMBRE DEL RETO</label><input id="class-title" v-model="newClassTitle" maxlength="160" placeholder="p. ej., La aventura de los bucles" required /><label for="class-course">TEMA O ÁREA</label><input id="class-course" v-model="newClassCourse" maxlength="300" placeholder="p. ej., Pensamiento lógico" /><label for="class-statement">ENUNCIADO E INSTRUCCIONES PARA EL ALUMNO</label><textarea id="class-statement" v-model="newClassStatement" rows="4" maxlength="8000" placeholder="Describe claramente qué debe conseguir el alumno con los bloques, las reglas del reto y un ejemplo..." required></textarea><details class="exercise-config"><summary>Personalizar enunciados de los 4 ejercicios</summary><div class="exercise-config-list"><fieldset v-for="(exercise, index) in newClassExercises" :key="index"><legend>Ejercicio {{ index + 1 }}</legend><label :for="`exercise-title-${index}`">TÍTULO</label><input :id="`exercise-title-${index}`" v-model="exercise.title" maxlength="160" required /><label :for="`exercise-objective-${index}`">OBJETIVO DE APRENDIZAJE</label><input :id="`exercise-objective-${index}`" v-model="exercise.objective" maxlength="4000" /><label :for="`exercise-prompt-${index}`">ENUNCIADO E INSTRUCCIONES</label><textarea :id="`exercise-prompt-${index}`" v-model="exercise.prompt" rows="3" maxlength="10000" required></textarea></fieldset></div></details><button class="button button-primary" type="submit" :disabled="creatingClass"><Check v-if="classCreated" :size="16" /><Plus v-else :size="16" /> {{ classCreated ? '¡Reto creado!' : creatingClass ? 'Guardando...' : 'Crear reto' }}</button></form><div class="new-class-code-hint"><span>✦</span> El servidor asignará el identificador de la actividad.</div></section></div>
 
-    <div v-if="showClassManagement" class="modal-backdrop" role="presentation" @click.self="showClassManagement = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="manage-classes-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showClassManagement = false"><X :size="18" /></button><span class="welcome-kicker">ORGANIZA TU ESPACIO</span><h2 id="manage-classes-title">Gestionar retos</h2><input v-model="classFilter" class="sidebar-list-filter" aria-label="Filtrar retos" placeholder="Filtrar retos..." /><div v-for="item in visibleManagedClasses" :key="item.id" class="management-row"><input v-if="editingClassId === item.id" v-model="editingClassTitle" :aria-label="`Nombre de ${item.title}`" @keydown.enter="saveManagedClass(item)" /><span v-else><strong>{{ item.title }}</strong><small>{{ item.subtitle }}</small></span><span><button v-if="editingClassId === item.id" type="button" aria-label="Guardar nombre" @click="saveManagedClass(item)"><Check :size="15" /></button><button v-else type="button" aria-label="Editar reto" @click="editingClassId = item.id; editingClassTitle = item.title"><Edit3 :size="15" /></button></span></div><p v-if="visibleManagedClasses.length === 0">No hay retos que coincidan con el filtro.</p><p>La eliminación de retos no está disponible en el servicio actual.</p><div class="utility-actions"><button class="button button-primary" type="button" @click="showClassManagement = false">Listo</button></div></section></div>
+    <div v-if="showClassManagement" class="modal-backdrop" role="presentation" @click.self="showClassManagement = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="manage-classes-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showClassManagement = false"><X :size="18" /></button><span class="welcome-kicker">ORGANIZA TU ESPACIO</span><h2 id="manage-classes-title">Gestionar retos</h2><input v-model="classFilter" class="sidebar-list-filter" aria-label="Filtrar retos" placeholder="Filtrar retos..." /><div v-for="item in visibleManagedClasses" :key="item.id" class="management-row"><form v-if="editingClassId === item.id" class="management-edit-form" @submit.prevent="saveManagedClass(item)"><label :for="`managed-title-${item.id}`">NOMBRE DEL RETO</label><input :id="`managed-title-${item.id}`" v-model="editingClassTitle" required maxlength="160" /><label :for="`managed-statement-${item.id}`">ENUNCIADO PARA EL ALUMNO</label><textarea :id="`managed-statement-${item.id}`" v-model="editingClassStatement" rows="4" maxlength="8000" required></textarea><div><button type="submit" aria-label="Guardar reto"><Check :size="15" /> Guardar</button><button type="button" aria-label="Cancelar edición" @click="editingClassId = ''">Cancelar</button></div></form><template v-else><span><strong>{{ item.title }}</strong><small>{{ item.subtitle }}</small></span><span><button type="button" aria-label="Editar reto" @click="beginEditingClass(item)"><Edit3 :size="15" /></button></span></template></div><p v-if="visibleManagedClasses.length === 0">No hay retos que coincidan con el filtro.</p><p>La eliminación de retos no está disponible en el servicio actual.</p><div class="utility-actions"><button class="button button-primary" type="button" @click="showClassManagement = false">Listo</button></div></section></div>
 
     <div v-if="showCenterSettings" class="modal-backdrop" role="presentation" @click.self="showCenterSettings = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="center-settings-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showCenterSettings = false"><X :size="18" /></button><span class="welcome-kicker">ESPACIO EDUCATIVO</span><h2 id="center-settings-title">Información del espacio</h2><p><strong>{{ currentCenter }}</strong><br />Espacio asociado al perfil del profesorado.</p><p>Los grupos se obtendrán del servicio de usuarios cuando el backend los exponga.</p><div class="utility-actions"><button class="button button-primary" type="button" @click="showCenterSettings = false">Cerrar</button></div></section></div>
 

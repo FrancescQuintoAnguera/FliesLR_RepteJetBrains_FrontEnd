@@ -209,13 +209,23 @@ a { color: inherit; text-decoration: none; }
 .code-hint { display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 15px; color: #a09eae; font-size: 9px; }
 .code-hint > span { color: #dab16f; }
 .code-hint strong { color: #6358bd; letter-spacing: 1px; }
-.new-class-modal { width: min(100%, 410px); padding: 30px 33px 24px; text-align: left; }
+.new-class-modal { width: min(100%, 640px); max-height: 88vh; overflow-y: auto; overscroll-behavior: contain; padding: 30px 33px 24px; text-align: left; }
 .new-class-art { display: grid; width: 48px; height: 48px; place-items: center; margin-bottom: 17px; color: #7768da; background: #efedff; border-radius: 14px; }
 .new-class-modal h2 { margin: 8px 0; }
 .new-class-modal > p { margin: 0; }
 .new-class-form { display: grid; gap: 8px; margin-top: 20px; }
-.new-class-form input { width: 100%; height: 43px; padding: 0 12px; color: #444258; background: #fff; border: 1px solid #e8e8ef; border-radius: 9px; font-size: 10px; }
+.new-class-form input { width: 100%; height: 43px; padding: 0 12px; color: #444258; background: #fff; border: 1px solid #e8e8ef; border-radius: 9px; font-size: 14px; }
 .new-class-form input::placeholder { color: #b5b4bf; }
+.new-class-form textarea, .management-edit-form textarea { width: 100%; min-height: 92px; padding: 11px 12px; color: #444258; background: #fff; border: 1px solid #e8e8ef; border-radius: 9px; font: inherit; font-size: 14px; line-height: 1.5; resize: vertical; }
+.new-class-form textarea:focus, .new-class-form input:focus, .management-edit-form textarea:focus, .management-edit-form input:focus { border-color: #9c90ef; outline: 0; box-shadow: 0 0 0 3px #8b7eea13; }
+.exercise-config { margin: 8px 0 2px; padding: 12px; border: 1px solid #ebe9f4; border-radius: 11px; background: #fbfaff; }
+.exercise-config summary { color: #6358bd; font-size: 14px; font-weight: 700; cursor: pointer; }
+.exercise-config-list { display: grid; gap: 12px; margin-top: 12px; }
+.exercise-config fieldset { display: grid; gap: 7px; min-width: 0; margin: 0; padding: 12px; border: 1px solid #eceaf3; border-radius: 9px; background: #fff; }
+.exercise-config legend { padding: 0 5px; color: #514a83; font-size: 13px; font-weight: 700; }
+.exercise-config fieldset label, .management-edit-form label { margin-top: 3px; color: #777589; font-size: 11px; font-weight: 700; }
+.exercise-config fieldset input { height: 39px; font-size: 13px; }
+.exercise-config fieldset textarea { min-height: 75px; font-size: 13px; }
 .new-class-form .button { margin-top: 7px; font-size: 10px; }
 .new-class-code-hint { display: flex; gap: 7px; align-items: center; justify-content: center; margin-top: 15px; color: #9c9aa9; font-size: 9px; }
 .new-class-code-hint span { color: #d8af6a; }
@@ -700,7 +710,7 @@ body { font-size: 15.5px; }
 .empty-state p { font-size: 15px; }
 .student-footer { padding-top: 20px; font-size: 13px; }
 .access-modal, .new-class-modal { width: min(100%, 470px); padding: 38px 40px 32px; border-radius: 22px; }
-.new-class-modal { width: min(100%, 500px); }
+.new-class-modal { width: min(100%, 640px); }
 .access-modal h2, .new-class-modal h2 { font-size: 31px; }
 .access-modal > p, .new-class-modal > p { max-width: 350px; font-size: 15px; }
 .code-form { gap: 13px; margin-top: 27px; }
@@ -1054,6 +1064,10 @@ body { font-size: 15.5px; }
 .management-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 9px 0; border-top: 1px solid #f0eff5; }
 .management-row input { width: 100%; min-width: 0; }
 .management-row button { display: inline-flex; align-items: center; gap: 5px; padding: 7px; background: #f7f6fb; border: 0; border-radius: 8px; cursor: pointer; }
+.management-edit-form { display: grid; grid-column: 1 / -1; gap: 8px; min-width: 0; }
+.management-edit-form input { height: 39px; padding: 0 10px; border: 1px solid #e8e8ef; border-radius: 8px; }
+.management-edit-form textarea { min-height: 88px; }
+.management-edit-form > div { display: flex; justify-content: flex-end; gap: 7px; }
 .challenge-statement { padding: 14px; color: #5f5d70; background: #f8f7fc; border-radius: 12px; line-height: 1.6; }
 .chat-top-actions { display: flex; align-items: center; gap: 10px; }
 .challenge-context-banner { display: flex; gap: 10px; margin: 0 5.4%; padding: 12px 16px; color: #5e5d70; background: #fff; border: 1px solid var(--line); border-radius: 12px; }
@@ -1395,3 +1409,4 @@ body { font-size: 15.5px; }
   .completion-stats span { font-size: 9px; }
   .completion-steps { grid-template-columns: 1fr; }
 }
+.access-code-card > strong { overflow-wrap: anywhere; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; letter-spacing: 0; }

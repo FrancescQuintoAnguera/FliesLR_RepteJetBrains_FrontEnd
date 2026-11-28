@@ -91,6 +91,11 @@ export interface TaskWritePayload {
   exercises: TaskExerciseInput[]
 }
 
+export interface TaskDescriptionContent {
+  course: string
+  statement: string
+}
+
 export interface TaskSubmissionAnswer {
   exercise_id: string
   representation: ProgramRepresentation
@@ -148,6 +153,22 @@ export interface ChatMessage {
   time: string
 }
 
+export interface AiTutorChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface AiTutorRequest {
+  taskTitle: string
+  taskStatement: string
+  challengeNumber: number
+  exerciseTitle: string
+  exerciseStatement: string
+  exerciseObjective: string
+  blockTree: string
+  history: AiTutorChatMessage[]
+}
+
 export interface MonitorStudent {
   id: string
   name: string
@@ -175,6 +196,7 @@ export const apiEndpoints = {
   updateCurrentUser: '/api/users/me',
   tasks: '/api/tasks',
   task: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`,
+  taskProgress: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/progress`,
   taskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions`,
   myTaskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/me`,
   gradeSubmission: (taskId: string, submissionId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}/grade`,
@@ -288,10 +310,96 @@ export function createProgramRepresentation(blockTypes: string[]): ProgramRepres
   return { version: '1', nodes, connections }
 }
 
+const taskDescriptionPrefix = '[[impuls-task:v1:'
+
+export function serializeTaskDescription(content: TaskDescriptionContent): string {
+  return `${taskDescriptionPrefix}${encodeURIComponent(content.course)}]]\n${content.statement}`
+}
+
+export function parseTaskDescription(description: string): TaskDescriptionContent {
+  const match = /^\[\[impuls-task:v1:([^\]]*)\]\]\r?\n([\s\S]*)$/.exec(description)
+  if (!match) return { course: '', statement: description }
+
+  try {
+    return { course: decodeURIComponent(match[1] ?? ''), statement: match[2] ?? '' }
+  } catch {
+    return { course: '', statement: description }
+  }
+}
+
 function asRecord(value: unknown): BackendRecord | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as BackendRecord
     : null
+}
+
+export async function askAiTutor(context: AiTutorRequest): Promise<string> {
+  const apiKey = import.meta.env?.VITE_IA_API_KEY?.trim()
+  if (!apiKey) {
+    throw new Error('La tutora IA no está configurada: falta la clave VITE_IA_API_KEY.')
+  }
+
+  const systemPrompt = [
+    'Eres Aina · Tutora IA, una tutora de programación paciente y alentadora. Responde en español natural de España (Castellano), con un tono cercano y positivo.',
+    'Analiza los bloques exactos que el alumno ha colocado y su orden, incluyendo la estructura anidada de los bloques de control. Guíale con preguntas socráticas o pistas concretas, sin revelar directamente la solución completa.',
+    'Mantén cada respuesta concisa: entre 2 y 4 frases. Adapta tus preguntas al enunciado y al objetivo del ejercicio actual.',
+    `Título de la tarea: ${context.taskTitle}`,
+    `Enunciado general: ${context.taskStatement}`,
+    `Reto ${context.challengeNumber} de 4 — ${context.exerciseTitle}`,
+    `Enunciado del ejercicio: ${context.exerciseStatement}`,
+    `Objetivo del ejercicio: ${context.exerciseObjective}`,
+    'Árbol actual de bloques del alumno (la indentación representa bloques anidados):',
+    context.blockTree,
+  ].join('\n')
+
+  let response: Response
+  try {
+    response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        temperature: 0.6,
+        max_tokens: 280,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...context.history.slice(-6),
+        ],
+      }),
+    })
+  } catch {
+    throw new Error('No se pudo conectar con OpenAI. Comprueba tu conexión e inténtalo de nuevo.')
+  }
+
+  let responseBody: unknown
+  try {
+    responseBody = await response.json()
+  } catch {
+    responseBody = null
+  }
+
+  if (!response.ok) {
+    if (response.status === 401) {
+      throw new Error('La clave de OpenAI no es válida o no está autorizada (HTTP 401). Revisa VITE_IA_API_KEY.')
+    }
+    if (response.status === 429) {
+      throw new Error('OpenAI ha limitado las solicitudes o se ha agotado la cuota (HTTP 429). Inténtalo más tarde.')
+    }
+    throw new Error(`OpenAI no pudo atender la petición (error HTTP ${response.status}). Inténtalo de nuevo más tarde.`)
+  }
+
+  const root = asRecord(responseBody)
+  const choices = root?.choices
+  const firstChoice = Array.isArray(choices) ? asRecord(choices[0]) : null
+  const message = asRecord(firstChoice?.message)
+  const content = message?.content
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error('Aina no ha podido generar una respuesta. Inténtalo de nuevo.')
+  }
+  return content.trim()
 }
 
 function readString(record: BackendRecord, ...keys: string[]): string | null {
@@ -462,6 +570,17 @@ export const taskApi = {
 
   getTaskSubmissions(taskId: string): Promise<TeacherTaskSubmission[]> {
     return requestJson<unknown>(apiEndpoints.taskSubmissions(taskId)).then((body) => getArrayResponse(body) as TeacherTaskSubmission[])
+  },
+
+  async getTaskProgress(taskId: string): Promise<TeacherTaskSubmission[]> {
+    try {
+      const body = await requestJson<unknown>(apiEndpoints.taskProgress(taskId))
+      const progress = getArrayResponse(body)
+      if (progress.length) return progress as TeacherTaskSubmission[]
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error
+    }
+    return this.getTaskSubmissions(taskId)
   },
 
   getMySubmissions(taskId: string): Promise<TaskSubmission[]> {

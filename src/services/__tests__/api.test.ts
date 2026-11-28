@@ -1,6 +1,49 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createProgramRepresentation, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
+import { createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi, type TaskGradePayload, type TaskWritePayload } from '../api'
+
+test('task statements and topic metadata round-trip while legacy descriptions remain readable', () => {
+  const content = {
+    course: 'Pensamiento lógico',
+    statement: 'Guía al robot hasta la meta.\nExplica cada decisión.',
+  }
+
+  assert.deepEqual(parseTaskDescription(serializeTaskDescription(content)), content)
+  assert.deepEqual(parseTaskDescription('Descripción antigua del reto'), {
+    course: '',
+    statement: 'Descripción antigua del reto',
+  })
+})
+
+test('task progress falls back to submissions when the progress endpoint is unavailable', async () => {
+  const calls: Array<{ url: string; authorization: string | null }> = []
+  const originalFetch = globalThis.fetch
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { localStorage: { getItem: () => 'test-access-token' } },
+  })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    calls.push({ url, authorization: new Headers(init?.headers).get('Authorization') })
+    return calls.length === 1
+      ? new Response('Not Found', { status: 404 })
+      : new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }) as typeof globalThis.fetch
+
+  try {
+    assert.deepEqual(await taskApi.getTaskProgress('task-1'), [])
+    assert.deepEqual(calls.map(({ url }) => url.replace('http://127.0.0.1:8000', '')), [
+      '/api/tasks/task-1/progress',
+      '/api/tasks/task-1/submissions',
+    ])
+    assert.ok(calls.every(({ authorization }) => authorization === 'Bearer test-access-token'))
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow)
+    else Reflect.deleteProperty(globalThis, 'window')
+  }
+})
 
 test('task and user requests use the backend routes, bearer token, and schema payloads', async () => {
   const calls: Array<{ url: string; method: string; authorization: string | null; body: string | null }> = []

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { Bell, Check, CircleHelp, Clock3, GripVertical, Lightbulb, Medal, RotateCcw, Send, Sparkles, X } from 'lucide-vue-next'
-import type { ChatMessage, Classroom, TaskSubmission, TaskSubmissionAnswer, TeacherTaskSubmission, User } from '../services/api'
-import { createProgramRepresentation, taskApi, userApi } from '../services/api'
+import type { AiTutorRequest, ChatMessage, Classroom, TaskSubmission, TaskSubmissionAnswer, TeacherTaskSubmission, User } from '../services/api'
+import { askAiTutor, createProgramRepresentation, parseTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 import ScratchScriptBlock from '../components/ScratchScriptBlock.vue'
 import {
@@ -32,8 +32,8 @@ const emit = defineEmits<{
 const challengeDefinitions: { title: string; prompt: string; objective: string; hint: string; blocks: LogicBlock[]; answer: string[] }[] = [
   {
     title: 'El robot que nunca se detiene',
-    prompt: 'Guía a Bit por el pasillo. Ordena los bloques para que avance mientras el camino esté despejado y gire al llegar al final.',
-    objective: 'Construye una secuencia que revise el camino antes de avanzar.',
+    prompt: 'Guía a Bit por el pasillo. Ordena los bloques para que repita el recorrido, gire si detecta un obstáculo y después avance.',
+    objective: 'Dentro del bucle, comprueba si hay un obstáculo, gira si lo hay y después avanza.',
     hint: '¿Qué bloque debe comprobar el camino antes de que Bit avance?',
     blocks: [
       { id: 'start', label: 'Al iniciar', hint: 'Punto de partida', color: 'violet' },
@@ -44,7 +44,7 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
       { id: 'point', label: 'Sumar punto', hint: 'Actualizar el marcador', color: 'cyan' },
       { id: 'wait', label: 'Esperar 1 segundo', hint: 'Pausa', color: 'slate' },
     ],
-    answer: ['start', 'repeat', 'obstacle', 'move', 'turn'],
+    answer: ['start', 'repeat', 'obstacle', 'turn', 'move'],
   },
   {
     title: 'Una condición para las plantas',
@@ -97,7 +97,8 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
 
 const challenges = computed(() => challengeDefinitions.map((definition, index) => {
   const exercise = props.classroom.exercises?.[index]
-  const answer = exercise?.reference_representation?.nodes.map((node) => node.type) ?? definition.answer
+  const referenceAnswer = exercise?.reference_representation?.nodes.map((node) => node.type).filter(Boolean)
+  const answer = referenceAnswer?.length ? referenceAnswer : definition.answer
   const blocks = [...definition.blocks]
   for (const blockId of answer) {
     if (!blocks.some((block) => block.id === blockId)) {
@@ -120,7 +121,6 @@ const solvedCount = ref(0)
 const elapsedSeconds = ref(0)
 const students = ref<User[]>([])
 const taskSubmissions = ref<TeacherTaskSubmission[]>([])
-const leaderboardError = ref('')
 const completedAnswers = ref<TaskSubmissionAnswer[]>([])
 const savedSubmission = ref<TaskSubmission | null>(null)
 const submissionError = ref('')
@@ -129,7 +129,7 @@ const messages = ref<ChatMessage[]>([
   { id: 'welcome', role: 'tutor', author: 'Aina · Tutora IA', content: `¡Hola, ${props.user.name.split(' ')[0]}! Coloca los bloques en orden y cuéntame qué estás pensando.`, time: 'Ahora' },
 ])
 const draft = ref('')
-const sending = ref(false)
+const isAiTyping = ref(false)
 const checking = ref(false)
 const isLocked = ref(false)
 const showCompletion = ref(false)
@@ -145,6 +145,7 @@ let timer: number | undefined
 let leaderboardRefreshTimer: number | undefined
 
 const challenge = computed(() => challenges.value[challengeIndex.value]!)
+const taskStatement = computed(() => parseTaskDescription(props.classroom.subtitle).statement || 'Sigue las instrucciones que ha preparado tu profesor.')
 const totalPoints = computed(() => savedSubmission.value?.score_points ?? 0)
 const finalGrade = computed(() => {
   const score = savedSubmission.value?.score_points
@@ -158,7 +159,6 @@ const unreadCount = 0
 const solutionBlocks = computed(() => flattenBlocks(solution.value))
 const solutionCount = computed(() => solutionBlocks.value.length)
 const leaderboard = computed<LeaderboardEntry[]>(() => {
-  if (!taskSubmissions.value.length && !savedSubmission.value) return []
   const rosterByEmail = new Map(students.value.map((student) => [student.email.toLowerCase(), student]))
   for (const submission of taskSubmissions.value) {
     const email = submission.student_email.toLowerCase()
@@ -201,7 +201,9 @@ const leaderboard = computed<LeaderboardEntry[]>(() => {
       id: student.id,
       name: student.name,
       initials: student.initials,
-      completed: Math.min(challenges.value.length, submission?.answers.length ?? (isCurrent ? currentProgress.value : 0)),
+      completed: Math.min(challenges.value.length, isCurrent
+        ? Math.max(currentProgress.value, submission?.answers.length ?? 0)
+        : submission?.answers.length ?? 0),
       score: submission?.score_points ?? 0,
       submittedAt: submission?.submitted_at ?? null,
       isCurrent,
@@ -218,24 +220,21 @@ onMounted(() => {
 })
 
 async function loadLeaderboard() {
-  const [usersResult, submissionsResult] = await Promise.allSettled([
+  const [usersResult, progressResult] = await Promise.allSettled([
     userApi.getStudents(),
-    taskApi.getTaskSubmissions(props.classroom.id),
+    taskApi.getTaskProgress(props.classroom.id),
   ])
-  students.value = usersResult.status === 'fulfilled' ? usersResult.value : []
-  taskSubmissions.value = submissionsResult.status === 'fulfilled' ? submissionsResult.value : []
-  leaderboardError.value = submissionsResult.status === 'rejected' ? 'No se pudo cargar la clasificación.' : ''
+  students.value = usersResult.status === 'fulfilled' ? usersResult.value : [props.user]
+  taskSubmissions.value = progressResult.status === 'fulfilled' ? progressResult.value : []
   if (usersResult.status === 'rejected') console.warn('Could not load the student directory.', usersResult.reason)
-  if (submissionsResult.status === 'rejected') console.error('Could not load task submissions.', submissionsResult.reason)
+  if (progressResult.status === 'rejected') console.warn('Could not load task progress or submissions.', progressResult.reason)
 }
 
 async function refreshTaskSubmissions() {
   try {
     taskSubmissions.value = await taskApi.getTaskSubmissions(props.classroom.id)
-    leaderboardError.value = ''
   } catch (error) {
-    console.error('Could not refresh task submissions.', error)
-    leaderboardError.value = 'No se pudo actualizar la clasificación.'
+    console.warn('Could not refresh task submissions; keeping the last available leaderboard.', error)
   }
 }
 
@@ -377,36 +376,62 @@ function makeChatMessage(role: ChatMessage['role'], content: string): ChatMessag
   }
 }
 
-function getLocalTutorReply(content: string): string {
-  const reflection = content.toLowerCase().includes('orden')
-    ? '¿Qué bloque debe ocurrir primero para que el siguiente tenga sentido?'
-    : '¿Qué resultado esperas de cada bloque si lo sigues paso a paso?'
-  return `${challenge.value.hint} ${reflection}`
+function formatScratchBlockTree(blocks: ScratchBlockNode[], depth = 0): string {
+  if (!blocks.length) return depth === 0 ? 'Todavía no has añadido bloques.' : `${'  '.repeat(depth)}(interior vacío)`
+  return blocks.map((block) => {
+    const line = `${'  '.repeat(depth)}- ${block.label}`
+    if (block.children.length) return `${line}\n${formatScratchBlockTree(block.children, depth + 1)}`
+    if (block.shape === 'control') return `${line}\n${'  '.repeat(depth + 1)}(interior vacío)`
+    return line
+  }).join('\n')
+}
+
+function flattenBlockIds(blocks: ScratchBlockNode[]): string[] {
+  return blocks.flatMap((block) => [block.id, ...flattenBlockIds(block.children)])
+}
+
+function createAiTutorRequest(): AiTutorRequest {
+  return {
+    taskTitle: props.classroom.title,
+    taskStatement: taskStatement.value,
+    challengeNumber: Math.min(challengeIndex.value + 1, 4),
+    exerciseTitle: challenge.value.title,
+    exerciseStatement: challenge.value.prompt,
+    exerciseObjective: challenge.value.objective,
+    blockTree: formatScratchBlockTree(solution.value),
+    history: messages.value.slice(-6).map((message) => ({
+      role: message.role === 'tutor' ? 'assistant' : 'user',
+      content: message.content,
+    })),
+  }
 }
 
 async function sendTutorContext(content: string) {
+  if (isAiTyping.value || isLocked.value) return
   messages.value.push(makeChatMessage('student', content))
-  messages.value.push(makeChatMessage('tutor', getLocalTutorReply(content)))
+  isAiTyping.value = true
   await scrollToLatest()
+  try {
+    const reply = await askAiTutor(createAiTutorRequest())
+    messages.value.push(makeChatMessage('tutor', reply))
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : 'Aina no ha podido responder. Inténtalo de nuevo.'
+    messages.value.push(makeChatMessage('tutor', errorMessage))
+  } finally {
+    isAiTyping.value = false
+    await scrollToLatest()
+  }
 }
 
 async function sendMessage(contentOverride?: string) {
   const content = (contentOverride ?? draft.value).trim()
-  if (!content || sending.value) return
+  if (!content || isAiTyping.value || isLocked.value) return
   draft.value = ''
-  sending.value = true
-  try {
-    messages.value.push(makeChatMessage('student', content))
-    await scrollToLatest()
-    messages.value.push(makeChatMessage('tutor', getLocalTutorReply(content)))
-    await scrollToLatest()
-  } finally {
-    sending.value = false
-  }
+  await sendTutorContext(content)
 }
 
 async function checkSolution() {
-  if (checking.value || isLocked.value) return
+  if (checking.value || isAiTyping.value || isLocked.value) return
   checking.value = true
   feedback.value = ''
   const exerciseId = props.classroom.exercises?.[challengeIndex.value]?.id
@@ -416,15 +441,16 @@ async function checkSolution() {
     checking.value = false
     return
   }
-  const assembledIds = solutionBlocks.value.map((block) => block.id)
+  const assembledIds = flattenBlockIds(solution.value)
   const isCorrect = assembledIds.length === challenge.value.answer.length
     && assembledIds.every((blockId, index) => blockId === challenge.value.answer[index])
 
   if (!isCorrect) {
+    console.debug('Expected vs Assembled:', challenge.value.answer, assembledIds)
     feedbackType.value = 'error'
     feedback.value = 'Aún no está en el orden esperado. Revisa qué bloque debe preparar cada acción; Aina te enviará una pista.'
     try {
-      await sendTutorContext(`He probado esta secuencia: ${solutionBlocks.value.map((block) => block.label).join(' → ') || 'todavía no he añadido bloques'}. ¿Me das una pista para revisar el orden?`)
+      await sendTutorContext('He probado esta secuencia, pero no coincide con el objetivo. ¿Qué debería revisar primero para acercarme a la solución sin que me la des completa?')
     } finally {
       checking.value = false
     }
@@ -520,14 +546,14 @@ async function finalizeCompletion() {
             <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.isCurrent ? 'En curso' : 'Sin entrega' }}</span>
           </li>
         </ol>
-        <p v-if="leaderboardError" class="leaderboard-empty">{{ leaderboardError }}</p>
-        <p v-else-if="!leaderboard.length" class="leaderboard-empty">Aún no hay alumnos con entregas en este reto.</p>
+        <p v-if="!leaderboard.length" class="leaderboard-empty">Aún no hay alumnos con entregas en este reto.</p>
         <div class="leaderboard-self-card"><Sparkles :size="17" /><span><strong>Tu posición mejora con cada reto</strong><small>Completa los 4 para aparecer en lo más alto.</small></span></div>
       </aside>
 
       <section class="block-workspace" aria-label="Reto de bloques">
         <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ Math.min(challengeIndex + 1, 4) }} DE 4</span><h1>{{ challenge.title }}</h1></div><span class="points-chip"><Sparkles :size="15" /> {{ savedSubmission?.score_points ?? '—' }} pts</span></div>
         <div class="exercise-progress"><span :style="{ width: `${currentProgress * 25}%` }"></span></div>
+        <aside class="task-statement-card"><span>ENUNCIADO GENERAL DEL RETO</span><p>{{ taskStatement }}</p></aside>
         <p class="exercise-prompt">{{ challenge.prompt }}</p>
         <div class="objective-note"><Lightbulb :size="17" /><span><strong>Objetivo:</strong> {{ challenge.objective }}</span></div>
 
@@ -543,15 +569,15 @@ async function finalizeCompletion() {
         </section>
 
         <div v-if="feedback" :class="['exercise-feedback', `feedback-${feedbackType}`]" role="status"><Check v-if="feedbackType === 'success'" :size="18" /><CircleHelp v-else :size="18" />{{ feedback }}</div>
-        <div class="exercise-actions"><button class="reset-blocks-button" type="button" :disabled="!solutionCount || isLocked" @click="resetBlocks"><RotateCcw :size="16" /> Reiniciar bloques</button><button class="check-solution-button" type="button" :disabled="checking || isLocked" @click="checkSolution">{{ checking ? 'Comprobando...' : 'Comprobar solución' }} <Check :size="17" /></button></div>
-        <button class="hint-link" type="button" :disabled="sending" @click="showHint = !showHint; showHint && sendMessage('Dame una pista sobre este reto, sin decirme la solución.')"><Lightbulb :size="16" /> {{ showHint ? 'Pista enviada a Aina' : 'Pedir una pista a Aina' }}</button>
+        <div class="exercise-actions"><button class="reset-blocks-button" type="button" :disabled="!solutionCount || isLocked" @click="resetBlocks"><RotateCcw :size="16" /> Reiniciar bloques</button><button class="check-solution-button" type="button" :disabled="checking || isAiTyping || isLocked" @click="checkSolution">{{ checking ? 'Comprobando...' : 'Comprobar solución' }} <Check :size="17" /></button></div>
+        <button class="hint-link" type="button" :disabled="isAiTyping || isLocked" @click="showHint = !showHint; showHint && sendMessage('Dame una pista sobre este reto, sin decirme la solución.')"><Lightbulb :size="16" /> {{ showHint ? 'Pista enviada a Aina' : 'Pedir una pista a Aina' }}</button>
       </section>
 
       <section class="tutor-panel tutor-workspace-panel" aria-label="Chat con Aina, tutora IA">
         <div class="tutor-panel-head"><div class="tutor-avatar"><Sparkles :size="19" /></div><div><strong>Aina <span>· Tutora IA</span></strong><small><span class="online-dot"></span> Aquí para ayudarte a pensar</small></div></div>
-        <div ref="chatMessages" class="chat-messages"><div class="chat-date"><span></span><small>HOY</small><span></span></div><div v-for="message in messages" :key="message.id" :class="['chat-message', `message-${message.role}`]"><div v-if="message.role === 'tutor'" class="message-avatar"><Sparkles :size="13" /></div><div class="message-stack"><span v-if="message.role !== 'student'" class="message-author">{{ message.author }}</span><div class="message-bubble">{{ message.content }}</div><small class="message-time">{{ message.time }}</small></div></div><div v-if="sending" class="typing-indicator"><span></span><span></span><span></span><small>Aina está pensando...</small></div></div>
-        <div class="tutor-quick-questions"><button type="button" :disabled="sending" @click="sendMessage('Dame una pista para este reto, sin resolverlo por mí.')">Pedir una pista a Aina</button><button type="button" :disabled="sending" @click="sendMessage('¿Por qué puede fallar mi orden de bloques?')">¿Por qué falla mi orden?</button></div>
-        <div class="chat-composer"><div class="composer-tools"><span>Tus ideas son importantes</span></div><form class="composer-form" @submit.prevent="sendMessage()"><input v-model="draft" aria-label="Escribe tu mensaje" placeholder="Escribe lo que estás pensando..." :disabled="sending || isLocked" /><button class="send-button" type="submit" aria-label="Enviar el mensaje" :disabled="!draft.trim() || sending || isLocked"><Send :size="17" /></button></form></div>
+        <div ref="chatMessages" class="chat-messages"><div class="chat-date"><span></span><small>HOY</small><span></span></div><div v-for="message in messages" :key="message.id" :class="['chat-message', `message-${message.role}`]"><div v-if="message.role === 'tutor'" class="message-avatar"><Sparkles :size="13" /></div><div class="message-stack"><span v-if="message.role !== 'student'" class="message-author">{{ message.author }}</span><div class="message-bubble">{{ message.content }}</div><small class="message-time">{{ message.time }}</small></div></div><div v-if="isAiTyping" class="typing-indicator"><span></span><span></span><span></span><small>Aina está pensando...</small></div></div>
+        <div class="tutor-quick-questions"><button type="button" :disabled="isAiTyping || isLocked" @click="sendMessage('Dame una pista para este reto, sin resolverlo por mí.')">Pedir una pista a Aina</button><button type="button" :disabled="isAiTyping || isLocked" @click="sendMessage('¿Por qué puede fallar mi orden de bloques?')">¿Por qué falla mi orden?</button></div>
+        <div class="chat-composer"><div class="composer-tools"><span>Tus ideas son importantes</span></div><form class="composer-form" @submit.prevent="sendMessage()"><input v-model="draft" aria-label="Escribe tu mensaje" placeholder="Escribe lo que estás pensando..." :disabled="isAiTyping || isLocked" /><button class="send-button" type="submit" aria-label="Enviar el mensaje" :disabled="!draft.trim() || isAiTyping || isLocked"><Send :size="17" /></button></form></div>
       </section>
     </div>
 
@@ -689,6 +715,9 @@ async function finalizeCompletion() {
 .points-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 7px 10px; border: 1px solid #fde68a; border-radius: 999px; color: #a16207; background: #fffbeb; font-size: 10px; font-weight: 750; }
 .exercise-progress { height: 5px; overflow: hidden; margin: 17px 0; border-radius: 999px; background: #eef2f7; }
 .exercise-progress > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #818cf8, #6366f1); transition: width .3s ease; }
+.task-statement-card { margin: 0 0 12px; padding: 13px 15px; border: 1px solid #e4e1fb; border-left: 4px solid #7668d8; border-radius: 11px; background: #f8f7ff; }
+.task-statement-card > span { color: #7668d8; font-size: 10px; font-weight: 800; letter-spacing: .75px; }
+.task-statement-card p { margin: 6px 0 0; color: #4f4c68; font-size: 13px; line-height: 1.55; white-space: pre-wrap; }
 .exercise-prompt { margin: 0; color: #475569; font-size: 12px; line-height: 1.7; }
 .objective-note { display: flex; align-items: flex-start; gap: 9px; margin-top: 13px; padding: 11px 12px; border: 1px solid #e0e7ff; border-radius: 11px; color: #6c63c4; background: #f7f7ff; font-size: 10px; line-height: 1.55; }
 .objective-note svg { flex: 0 0 auto; }

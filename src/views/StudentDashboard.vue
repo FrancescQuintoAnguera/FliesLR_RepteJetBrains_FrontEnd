@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Code2, Sparkles, X } from 'lucide-vue-next'
 import type { Classroom, ClassStatus, User } from '../services/api'
-import { taskApi, type Task, type TaskSubmission } from '../services/api'
+import { parseTaskDescription, taskApi, type Task, type TaskSubmission } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 
 const props = defineProps<{ user: User }>()
@@ -54,11 +54,12 @@ function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroo
   const latestSubmission = [...submissions].sort((first, second) => Date.parse(second.submitted_at) - Date.parse(first.submitted_at))[0]
   const score = latestSubmission?.score_points ?? null
   const grade = score !== null && task.total_points > 0 ? Number((score / task.total_points * 10).toFixed(1)) : undefined
-  const objective = task.exercises[0]?.learning_objective || 'Programación'
+  const description = parseTaskDescription(task.description)
+  const objective = description.course || task.exercises[0]?.learning_objective || 'Programación'
   return {
     id: task.id,
     title: task.title,
-    subtitle: task.description,
+    subtitle: description.statement,
     course: objective,
     status: submissions.length ? 'completed' : 'pending',
     progress: submissions.length ? 100 : 0,
