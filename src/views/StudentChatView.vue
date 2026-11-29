@@ -189,6 +189,7 @@ onMounted(() => {
     if (!isLocked.value) elapsedSeconds.value += 1
   }, 1000)
   if (props.user.role === 'student') {
+    void startCurrentExercise()
     void loadLeaderboard()
     leaderboardRefreshTimer = window.setInterval(() => { void refreshTaskSubmissions() }, 15000)
   }
@@ -238,6 +239,26 @@ async function refreshTaskSubmissions() {
   if (ownSubmissionsResult.status === 'rejected') console.warn('Could not refresh the current student submissions.', ownSubmissionsResult.reason)
 }
 
+async function startCurrentExercise() {
+  const exerciseId = props.classroom.exercises?.[challengeIndex.value]?.id
+  if (!exerciseId || props.user.role !== 'student') return
+  try {
+    await taskApi.startExercise(props.classroom.id, exerciseId)
+  } catch (error) {
+    console.warn('Could not start exercise timing.', error)
+  }
+}
+
+async function pauseCurrentExercise() {
+  const exerciseId = props.classroom.exercises?.[challengeIndex.value]?.id
+  if (!exerciseId || props.user.role !== 'student') return
+  try {
+    await taskApi.pauseExercise(props.classroom.id, exerciseId)
+  } catch (error) {
+    console.warn('Could not pause exercise timing.', error)
+  }
+}
+
 async function refreshCompletionSubmission() {
   const currentSubmission = savedSubmission.value
   if (props.user.role !== 'student' || !showCompletion.value || !currentSubmission || isRefreshingCompletionGrade) return
@@ -273,6 +294,7 @@ onUnmounted(() => {
   if (timer !== undefined) window.clearInterval(timer)
   if (leaderboardRefreshTimer !== undefined) window.clearInterval(leaderboardRefreshTimer)
   if (completionGradeRefreshTimer !== undefined) window.clearInterval(completionGradeRefreshTimer)
+  void pauseCurrentExercise()
 })
 
 function formatTime(seconds: number): string {
@@ -498,6 +520,7 @@ async function checkSolution() {
   feedback.value = `¡Reto ${challengeIndex.value + 1} completado!`
   solution.value = []
   if (solvedCount.value === challenges.value.length) {
+    await taskApi.completeExercise(props.classroom.id, exerciseId).catch((error) => console.warn('Could not complete exercise timing.', error))
     isLocked.value = true
     showCompletion.value = true
     await scrollToLatest()
@@ -506,9 +529,11 @@ async function checkSolution() {
   }
 
   try {
+    await taskApi.completeExercise(props.classroom.id, exerciseId).catch((error) => console.warn('Could not complete exercise timing.', error))
     await sendTutorContext(`He completado el reto ${challengeIndex.value + 1}. ¿Qué puedo observar en el siguiente?`)
   } finally {
     challengeIndex.value += 1
+    await startCurrentExercise()
     checking.value = false
   }
 }

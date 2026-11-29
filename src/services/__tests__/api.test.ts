@@ -152,6 +152,7 @@ test('task and user requests use the backend routes, bearer token, and schema pa
 
   const representation = createProgramRepresentation(['start', 'move'])
   const taskPayload: TaskWritePayload = {
+    class_id: 'class-1',
     title: 'Reto de prueba',
     description: 'Secuencia de bloques',
     total_points: 10,

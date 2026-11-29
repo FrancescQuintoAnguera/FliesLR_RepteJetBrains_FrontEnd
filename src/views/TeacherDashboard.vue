@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Copy, Download, Edit3, Filter, GraduationCap, MessageCircle, Plus, Search, Settings2, Sparkles, Users, X } from 'lucide-vue-next'
-import type { StudentStatus, Task, TaskGradePayload, TaskTracking, TaskWritePayload, TeacherTaskSubmission, User } from '../services/api'
-import { createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi } from '../services/api'
+import type { SchoolClass, StudentStatus, Task, TaskGradePayload, TaskTracking, TaskWritePayload, TeacherTaskSubmission, User } from '../services/api'
+import { classApi, createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 
 type SubmissionStudent = {
@@ -34,6 +34,7 @@ const tasks = ref<Task[]>([])
 const students = ref<User[]>([])
 const submissions = ref<TeacherTaskSubmission[]>([])
 const tracking = ref<TaskTracking | null>(null)
+const schoolClasses = ref<SchoolClass[]>([])
 const activeClassId = ref('')
 const selectedStudentId = ref('')
 const loading = ref(true)
@@ -154,6 +155,12 @@ async function loadDashboard() {
   loading.value = true
   loadError.value = ''
   try {
+    try {
+      schoolClasses.value = await classApi.getClasses()
+    } catch (error) {
+      console.warn('Could not load teacher classes.', error)
+      schoolClasses.value = []
+    }
     tasks.value = await taskApi.getTasks()
     activeClassId.value = tasks.value[0]?.id ?? ''
     try {
@@ -241,7 +248,7 @@ const exerciseTemplates: (ExerciseDraft & { blocks: string[] })[] = [
 
 newClassExercises.value = exerciseTemplates.map(({ title, prompt, objective }) => ({ title, prompt, objective }))
 
-function makeTaskPayload(title: string, course: string, statement: string, task?: Task): TaskWritePayload {
+function makeTaskPayload(title: string, course: string, statement: string, task?: Task, classId?: string, topicId?: string): TaskWritePayload {
   const exercises = task ? task.exercises.map((exercise) => ({
     title: exercise.title,
     learning_objective: exercise.learning_objective,
@@ -257,6 +264,9 @@ function makeTaskPayload(title: string, course: string, statement: string, task?
     reference_representation: createProgramRepresentation(exerciseTemplates[index]?.blocks ?? []),
   }))
   return {
+    class_id: classId ?? task?.class_id ?? schoolClasses.value[0]?.id ?? '',
+    ...(topicId ? { topic_id: topicId } : task?.topic_id ? { topic_id: task.topic_id } : {}),
+    ...(task?.position !== undefined && task.position !== null ? { position: task.position } : {}),
     title,
     description: serializeTaskDescription({ course, statement }),
     total_points: exercises.reduce((total, exercise) => total + exercise.points, 0),
@@ -272,7 +282,16 @@ async function createClass() {
   if (!title || !statement || creatingClass.value) return
   creatingClass.value = true
   try {
-    const task = await taskApi.createTask(makeTaskPayload(title, course, statement))
+    const schoolClass = schoolClasses.value[0] ?? await classApi.createClass(title, `impuls-${crypto.randomUUID().slice(0, 12)}`)
+    if (!schoolClasses.value.some((item) => item.id === schoolClass.id)) schoolClasses.value = [...schoolClasses.value, schoolClass]
+    let topicId: string | undefined
+    if (course) {
+      const topics = await classApi.getTopics(schoolClass.id)
+      const existingTopic = topics.find((topic) => topic.name.toLocaleLowerCase() === course.toLocaleLowerCase())
+      const topic = existingTopic ?? await classApi.createTopic(schoolClass.id, course)
+      topicId = topic.id
+    }
+    const task = await taskApi.createTask(makeTaskPayload(title, course, statement, undefined, schoolClass.id, topicId))
     tasks.value = [...tasks.value, task]
     activeClassId.value = task.id
     submissions.value = []
@@ -430,6 +449,30 @@ function exportSummary() {
         <div class="teacher-title-row"><div><div class="live-eyebrow"><span class="live-dot"></span> ENTREGAS DEL ALUMNADO</div><h1>Seguimiento del reto<span class="heading-period">.</span></h1><p>Consulta las entregas y guarda las notas en el servidor.</p></div><button class="button class-action-button" type="button" :disabled="!activeClass.id" @click="copyTaskName"><span>◉</span> Compartir reto <ArrowRight :size="15" /></button></div>
 
         <section class="live-alert-banner"><div class="live-stats"><div class="live-stat"><span class="stat-icon stat-violet"><Users :size="17" /></span><span><strong>{{ studentsWithSubmissions }}</strong><small>alumnos con entregas</small></span></div><div class="live-stat"><span class="stat-icon stat-mint"><Clock3 :size="17" /></span><span><strong>{{ averageTime }}</strong><small>tiempo medio</small></span></div><div class="live-stat"><span class="stat-icon stat-blue"><Activity :size="17" /></span><span><strong>{{ participation }}%</strong><small>participación</small></span></div></div><div class="stuck-alert"><span class="alert-icon"><MessageCircle :size="17" /></span><div><span class="alert-eyebrow">ESTADO DE LAS ENTREGAS</span><strong>{{ studentsWithSubmissions ? `${studentsWithSubmissions} alumnos han entregado este reto.` : 'Aún no hay alumnos con entregas en este reto.' }}</strong><small>{{ tracking?.total_submissions ?? activeSubmissions.length }} entregas recibidas en total.</small></div><button type="button" @click="selectedStatus = 'all'; searchQuery = ''">Ver <ArrowRight :size="14" /></button></div></section>
+
+        <section v-if="tracking?.exercise_metrics?.length" class="monitor-card">
+          <div class="monitor-card-header">
+            <div><h2>Tiempo por ejercicio</h2><p>Intentos completados y duración media registrada por el servidor.</p></div>
+          </div>
+          <div class="student-list" style="max-height: none">
+            <div v-for="metric in tracking.exercise_metrics" :key="metric.exercise_id" class="monitor-student-row">
+              <span class="avatar avatar-lilac">{{ metric.position + 1 }}</span>
+              <span class="monitor-student-copy"><strong>{{ metric.title }}</strong><small>{{ metric.completed_attempts }} intentos completados</small></span>
+              <span class="student-elapsed"><Clock3 :size="12" /> {{ metric.average_duration }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="tracking?.student_progress?.length" class="monitor-card">
+          <div class="monitor-card-header"><div><h2>Progreso del aula</h2><p>Estado, avance y tiempo registrado por alumno.</p></div></div>
+          <div class="student-list" style="max-height: none">
+            <div v-for="studentProgress in tracking.student_progress" :key="studentProgress.student_id" class="monitor-student-row">
+              <span class="status-indicator"><i></i></span>
+              <span class="monitor-student-copy"><strong>{{ studentProgress.student_name }}</strong><small>{{ studentProgress.topic_name ?? 'Sin tema' }} · {{ studentProgress.progress_percentage }}%</small></span>
+              <span class="student-elapsed"><Clock3 :size="12" /> {{ studentProgress.formatted_time }}</span>
+            </div>
+          </div>
+        </section>
 
         <section class="monitor-card">
           <div class="monitor-card-header"><div><h2>Una ventana al aula</h2><p>Alumnos registrados con una entrega en este reto.</p></div><div class="monitor-tools"><div class="search-box"><Search :size="15" /><input v-model="searchQuery" placeholder="Buscar alumno..." aria-label="Buscar alumno" /></div><label class="filter-button"><Filter :size="14" /><select v-model="selectedStatus" aria-label="Filtrar por estado"><option value="all">Todos los estados</option><option value="active">Pendiente de nota</option><option value="completed">Calificados</option></select><ChevronDown :size="14" /></label></div></div>

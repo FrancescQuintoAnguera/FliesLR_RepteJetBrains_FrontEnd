@@ -35,6 +35,20 @@ export interface Classroom {
   exercises?: TaskExercise[]
 }
 
+export interface SchoolClass {
+  id: string
+  name: string
+  owner_id?: string
+  created_at?: string
+}
+
+export interface ClassTopic {
+  id: string
+  class_id: string
+  name: string
+  position: number
+}
+
 export interface ProgramBlock {
   id: string
   type: string
@@ -78,6 +92,8 @@ export interface TaskExerciseInput {
 export interface Task {
   id: string
   class_id?: string | null
+  topic_id?: string | null
+  position?: number | null
   title: string
   description: string
   total_points: number
@@ -88,7 +104,9 @@ export interface Task {
 }
 
 export interface TaskWritePayload {
-  class_id?: string
+  class_id: string
+  topic_id?: string
+  position?: number
   title: string
   description: string
   total_points: number
@@ -124,7 +142,15 @@ export interface TaskSubmission {
   grade?: number | null
   comment?: string | null
   graded_at?: string | null
-  answers: Array<TaskSubmissionAnswer & { grading_status: string; points_awarded: number; feedback?: string | null }>
+  answers: Array<TaskSubmissionAnswer & {
+    grading_status: string
+    points_awarded: number
+    feedback?: string | null
+    duration_seconds?: number
+    duration?: string
+    average_duration_seconds?: number | null
+    average_duration?: string
+  }>
 }
 
 export interface TeacherTaskSubmission {
@@ -139,7 +165,16 @@ export interface TeacherTaskSubmission {
   grade?: number | null
   points_added: number
   feedback: string | null
-  answers: Array<TaskSubmissionAnswer & { grading_status: string; is_correct: boolean | null; points_awarded: number; feedback: string | null }>
+  answers: Array<TaskSubmissionAnswer & {
+    grading_status: string
+    is_correct: boolean | null
+    points_awarded: number
+    feedback: string | null
+    duration_seconds?: number
+    duration?: string
+    average_duration_seconds?: number | null
+    average_duration?: string
+  }>
 }
 
 export interface TaskProgressEntry {
@@ -178,6 +213,60 @@ export interface TaskTrackingSubmission {
   elapsed_seconds: number | null
   grade: number | null
   feedback: string | null
+  current_progress: unknown | null
+}
+
+export interface ExerciseMetric {
+  exercise_id: string
+  title: string
+  position: number
+  completed_attempts: number
+  average_duration_seconds: number | null
+  average_duration: string
+  total_duration_seconds: number
+}
+
+export interface StudentProgress {
+  student_id: string
+  student_name: string
+  student_email: string
+  topic_id: string | null
+  topic_name: string | null
+  topic_order: number | null
+  task_id: string | null
+  task_title: string | null
+  task_order: number | null
+  current_exercise_id: string | null
+  current_exercise_title: string | null
+  completed_tasks: number
+  total_tasks: number
+  progress_percentage: number
+  activity_status: 'not_started' | 'in_progress' | 'completed' | 'stopped'
+  time_spent_seconds: number
+  formatted_time: string
+}
+
+export interface ClassroomDistribution {
+  topic_id: string | null
+  topic_name: string | null
+  topic_order: number | null
+  task_id: string | null
+  task_title: string | null
+  task_order: number | null
+  activity_status: 'not_started' | 'in_progress' | 'completed' | 'stopped'
+  student_count: number
+}
+
+export interface ExerciseAttempt {
+  id: string
+  task_id: string
+  exercise_id: string
+  attempt_number: number
+  started_at: string
+  completed_at: string | null
+  duration_seconds: number
+  duration: string
+  status: 'in_progress' | 'paused' | 'completed'
 }
 
 export interface TaskTracking {
@@ -193,6 +282,9 @@ export interface TaskTracking {
     not_submitted: number
   }
   submissions: TaskTrackingSubmission[]
+  exercise_metrics: ExerciseMetric[]
+  student_progress: StudentProgress[]
+  classroom_distribution: ClassroomDistribution[]
 }
 
 export interface ChatMessage {
@@ -245,6 +337,12 @@ export const apiEndpoints = {
   getUsers: '/api/users',
   updateCurrentUser: '/api/users/me',
   tasks: '/api/tasks',
+  classes: '/api/classes',
+  class: (classId: string) => `/api/classes/${encodeURIComponent(classId)}`,
+  classTopics: (classId: string) => `/api/classes/${encodeURIComponent(classId)}/topics`,
+  classTopic: (classId: string, topicId: string) => `/api/classes/${encodeURIComponent(classId)}/topics/${encodeURIComponent(topicId)}`,
+  joinClass: '/api/classes/join',
+  leaveClass: (classId: string) => `/api/classes/${encodeURIComponent(classId)}/membership`,
   task: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`,
   taskProgress: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/progress`,
   taskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions`,
@@ -252,6 +350,8 @@ export const apiEndpoints = {
   taskSubmissionDetail: (taskId: string, submissionId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}`,
   myTaskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/me`,
   gradeSubmission: (taskId: string, submissionId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}/grade`,
+  exerciseAttempt: (taskId: string, exerciseId: string, action: 'start' | 'pause' | 'complete') =>
+    `/api/tasks/${encodeURIComponent(taskId)}/exercises/${encodeURIComponent(exerciseId)}/${action}`,
 } as const
 
 export const API_BASE_URL = 'http://localhost:8000'
@@ -717,6 +817,75 @@ export const taskApi = {
 
   gradeSubmission(taskId: string, submissionId: string, payload: TaskGradePayload): Promise<TeacherTaskSubmission> {
     return requestJson<TeacherTaskSubmission>(apiEndpoints.gradeSubmission(taskId, submissionId), { method: 'PATCH', body: JSON.stringify(payload) })
+  },
+
+  startExercise(taskId: string, exerciseId: string): Promise<ExerciseAttempt> {
+    return requestJson<ExerciseAttempt>(apiEndpoints.exerciseAttempt(taskId, exerciseId, 'start'), { method: 'POST' })
+  },
+
+  pauseExercise(taskId: string, exerciseId: string): Promise<ExerciseAttempt> {
+    return requestJson<ExerciseAttempt>(apiEndpoints.exerciseAttempt(taskId, exerciseId, 'pause'), { method: 'POST' })
+  },
+
+  completeExercise(taskId: string, exerciseId: string): Promise<ExerciseAttempt> {
+    return requestJson<ExerciseAttempt>(apiEndpoints.exerciseAttempt(taskId, exerciseId, 'complete'), { method: 'POST' })
+  },
+}
+
+export const classApi = {
+  getClasses(): Promise<SchoolClass[]> {
+    return requestJson<unknown>(apiEndpoints.classes).then((body) => getArrayResponse(body) as SchoolClass[])
+  },
+
+  getClass(classId: string): Promise<SchoolClass> {
+    return requestJson<SchoolClass>(apiEndpoints.class(classId))
+  },
+
+  createClass(name: string, password: string): Promise<SchoolClass> {
+    return requestJson<SchoolClass>(apiEndpoints.classes, {
+      method: 'POST',
+      body: JSON.stringify({ name, password }),
+    })
+  },
+
+  updateClass(classId: string, payload: { name?: string; password?: string }): Promise<SchoolClass> {
+    return requestJson<SchoolClass>(apiEndpoints.class(classId), {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  deleteClass(classId: string): Promise<void> {
+    return requestApi(apiEndpoints.class(classId), { method: 'DELETE' }).then(() => undefined)
+  },
+
+  joinClass(name: string, password: string): Promise<SchoolClass> {
+    return requestJson<SchoolClass>(apiEndpoints.joinClass, {
+      method: 'POST',
+      body: JSON.stringify({ name, password }),
+    })
+  },
+
+  leaveClass(classId: string): Promise<void> {
+    return requestApi(apiEndpoints.leaveClass(classId), { method: 'DELETE' }).then(() => undefined)
+  },
+
+  getTopics(classId: string): Promise<ClassTopic[]> {
+    return requestJson<unknown>(apiEndpoints.classTopics(classId)).then((body) => getArrayResponse(body) as ClassTopic[])
+  },
+
+  createTopic(classId: string, name: string, position?: number): Promise<ClassTopic> {
+    return requestJson<ClassTopic>(apiEndpoints.classTopics(classId), {
+      method: 'POST',
+      body: JSON.stringify(position === undefined ? { name } : { name, position }),
+    })
+  },
+
+  updateTopic(classId: string, topicId: string, payload: { name?: string; position?: number }): Promise<ClassTopic> {
+    return requestJson<ClassTopic>(apiEndpoints.classTopic(classId, topicId), {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
   },
 }
 
