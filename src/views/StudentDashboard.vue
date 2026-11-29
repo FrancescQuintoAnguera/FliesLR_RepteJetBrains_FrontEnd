@@ -104,6 +104,7 @@ function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroo
     totalPoints: task.total_points,
     dueAt: task.due_at,
     exercises: task.exercises,
+    ...(description.exercise_metadata ? { exerciseMetadata: description.exercise_metadata } : {}),
   }
 }
 

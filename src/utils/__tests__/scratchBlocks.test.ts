@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   flattenBlocks,
+  flattenBlockTokens,
+  createScratchBlockNode,
   createScratchBlockRepresentation,
   findLastOpenControl,
   getScratchBlockShape,
@@ -20,6 +22,20 @@ function block(id: string, shape: ScratchBlockNode['shape'] = 'motion', children
 test('flattens nested blocks in top-to-bottom execution order', () => {
   const script = [block('start', 'hat'), block('repeat', 'control', [block('move'), block('if', 'control', [block('turn')])]), block('wait', 'amber')]
   assert.deepEqual(flattenBlocks(script).map(({ id }) => id), ['start', 'repeat', 'move', 'if', 'turn', 'wait'])
+})
+
+test('preserves canonical palette tokens while flattening teacher-built nested solutions', () => {
+  const script = [
+    createScratchBlockNode('start', 'start-instance'),
+    createScratchBlockNode('repeat', 'repeat-instance'),
+  ]
+  const nested = insertBlockAtPath(script, [1], 0, createScratchBlockNode('obstacle', 'obstacle-instance'))
+  assert.ok(nested)
+  const withChild = insertBlockAtPath(nested, [1, 0], 0, createScratchBlockNode('turn', 'turn-instance'))
+  assert.ok(withChild)
+
+  assert.deepEqual(flattenBlockTokens(withChild), ['start', 'repeat', 'obstacle', 'turn'])
+  assert.deepEqual(flattenBlocks(withChild).map(({ id }) => id), ['start-instance', 'repeat-instance', 'obstacle-instance', 'turn-instance'])
 })
 
 test('inserts a palette block into a C-block child stack', () => {

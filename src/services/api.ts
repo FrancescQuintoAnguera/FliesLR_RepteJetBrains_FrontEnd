@@ -77,6 +77,7 @@ export interface Classroom {
   totalPoints?: number
   dueAt?: string
   exercises?: TaskExercise[]
+  exerciseMetadata?: TaskExerciseMetadata[]
 }
 
 export interface ProgramBlock {
@@ -138,9 +139,15 @@ export interface TaskWritePayload {
   exercises: TaskExerciseInput[]
 }
 
+export interface TaskExerciseMetadata {
+  available_blocks: string[]
+  expected_blocks: ProgramRepresentation
+}
+
 export interface TaskDescriptionContent {
   course: string
   statement: string
+  exercise_metadata?: TaskExerciseMetadata[]
 }
 
 export interface TaskSubmissionAnswer {
@@ -240,6 +247,7 @@ export interface AiTutorRequest {
   taskTitle: string
   taskStatement: string
   challengeNumber: number
+  challengeCount: number
   exerciseTitle: string
   exerciseStatement: string
   exerciseObjective: string
@@ -448,13 +456,41 @@ export function createProgramRepresentation(blockTypes: string[]): ProgramRepres
   return { version: '1', nodes, connections }
 }
 
-const taskDescriptionPrefix = '[[impuls-task:v1:'
+const taskDescriptionV1Prefix = '[[impuls-task:v1:'
+const taskDescriptionV2Prefix = '[[impuls-task:v2:'
 
 export function serializeTaskDescription(content: TaskDescriptionContent): string {
-  return `${taskDescriptionPrefix}${encodeURIComponent(content.course)}]]\n${content.statement}`
+  if (content.exercise_metadata) {
+    const metadata = { course: content.course, exercise_metadata: content.exercise_metadata }
+    return `${taskDescriptionV2Prefix}${encodeURIComponent(JSON.stringify(metadata))}]]\n${content.statement}`
+  }
+  return `${taskDescriptionV1Prefix}${encodeURIComponent(content.course)}]]\n${content.statement}`
 }
 
 export function parseTaskDescription(description: string): TaskDescriptionContent {
+  const versionTwoMatch = /^\[\[impuls-task:v2:([^\]]*)\]\]\r?\n([\s\S]*)$/.exec(description)
+  if (versionTwoMatch) {
+    try {
+      const metadata = asRecord(JSON.parse(decodeURIComponent(versionTwoMatch[1] ?? '')))
+      const exercises = Array.isArray(metadata?.exercise_metadata) ? metadata.exercise_metadata.flatMap((entry) => {
+        const exercise = asRecord(entry)
+        const availableBlocks = Array.isArray(exercise?.available_blocks)
+          ? exercise.available_blocks.filter((block): block is string => typeof block === 'string')
+          : []
+        const expectedBlocks = asRecord(exercise?.expected_blocks)
+        if (!expectedBlocks || !Array.isArray(expectedBlocks.nodes) || !Array.isArray(expectedBlocks.connections)) return []
+        return [{ available_blocks: availableBlocks, expected_blocks: expectedBlocks as unknown as ProgramRepresentation }]
+      }) : undefined
+      return {
+        course: readString(metadata ?? {}, 'course') ?? '',
+        statement: versionTwoMatch[2] ?? '',
+        ...(exercises ? { exercise_metadata: exercises } : {}),
+      }
+    } catch {
+      return { course: '', statement: description }
+    }
+  }
+
   const match = /^\[\[impuls-task:v1:([^\]]*)\]\]\r?\n([\s\S]*)$/.exec(description)
   if (!match) return { course: '', statement: description }
 
@@ -483,7 +519,7 @@ export async function askAiTutor(context: AiTutorRequest): Promise<string> {
     'Mantén cada respuesta concisa: entre 2 y 4 frases. Adapta tus preguntas al enunciado y al objetivo del ejercicio actual.',
     `Título de la tarea: ${context.taskTitle}`,
     `Enunciado general: ${context.taskStatement}`,
-    `Reto ${context.challengeNumber} de 4 — ${context.exerciseTitle}`,
+    `Reto ${context.challengeNumber} de ${context.challengeCount} — ${context.exerciseTitle}`,
     `Enunciado del ejercicio: ${context.exerciseStatement}`,
     `Objetivo del ejercicio: ${context.exerciseObjective}`,
     'Árbol actual de bloques del alumno (la indentación representa bloques anidados):',

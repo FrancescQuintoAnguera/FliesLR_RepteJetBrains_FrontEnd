@@ -13,6 +13,16 @@ test('task statements and topic metadata round-trip while legacy descriptions re
     course: '',
     statement: 'Descripción antigua del reto',
   })
+
+  const taskContent = {
+    course: 'Programación',
+    statement: 'Llega hasta la meta.',
+    exercise_metadata: [{
+      available_blocks: ['start', 'repeat', 'move'],
+      expected_blocks: createProgramRepresentation(['start', 'repeat', 'move']),
+    }],
+  }
+  assert.deepEqual(parseTaskDescription(serializeTaskDescription(taskContent)), taskContent)
 })
 
 test('auth token and user session migrate once from local storage into tab session storage', async () => {

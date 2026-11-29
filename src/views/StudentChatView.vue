@@ -8,6 +8,8 @@ import ScratchScriptBlock from '../components/ScratchScriptBlock.vue'
 import {
   findLastOpenControl,
   flattenBlocks,
+  flattenBlockTokens,
+  createScratchBlockNode,
   createScratchBlockRepresentation,
   getChildrenAtPath,
   getScratchBlockShape,
@@ -15,6 +17,8 @@ import {
   moveBlockAtPath,
   removeBlockAtPath,
   reorderBlockAtPath,
+  parseScratchBlockAnswer,
+  scratchBlockPalette,
   type ScratchBlockNode,
   type ScratchBlockShape,
 } from '../utils/scratchBlocks'
@@ -97,14 +101,33 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
   },
 ]
 
-const challenges = computed(() => challengeDefinitions.map((definition, index) => {
+const challenges = computed(() => Array.from({ length: props.classroom.exercises?.length || challengeDefinitions.length }, (_, index) => {
+  const definition = challengeDefinitions[index] ?? {
+    title: `Pregunta ${index + 1}`,
+    prompt: 'Resuelve el problema utilizando los bloques disponibles.',
+    objective: 'Construye la secuencia de bloques que cumple las instrucciones.',
+    hint: 'Lee las instrucciones y piensa qué bloque debe ejecutarse primero.',
+    blocks: scratchBlockPalette.map(({ id, label, hint, color }) => ({ id, label, hint, color })),
+    answer: [],
+  }
   const exercise = props.classroom.exercises?.[index]
-  const referenceAnswer = exercise?.reference_representation?.nodes.map((node) => node.type).filter(Boolean)
-  const answer = referenceAnswer?.length ? referenceAnswer : definition.answer
-  const blocks = [...definition.blocks]
+  const savedSolution = exercise?.reference_representation ?? props.classroom.exerciseMetadata?.[index]?.expected_blocks
+  const expectedTree = savedSolution ? parseScratchBlockAnswer(savedSolution) : []
+  const answer = savedSolution ? flattenBlockTokens(expectedTree) : definition.answer
+  const configuredBlocks = props.classroom.exerciseMetadata?.[index]?.available_blocks
+  const availableIds = configuredBlocks?.length ? configuredBlocks : definition.blocks.map((block) => block.id)
+  const blocks = availableIds.flatMap((blockId) => {
+    const paletteBlock = scratchBlockPalette.find((block) => block.id === blockId)
+    if (paletteBlock) return [{ id: paletteBlock.id, label: paletteBlock.label, hint: paletteBlock.hint, color: paletteBlock.color }]
+    const legacyBlock = definition.blocks.find((block) => block.id === blockId)
+    return legacyBlock ? [legacyBlock] : [{ id: blockId, label: blockId.replace(/[_-]+/g, ' '), hint: 'Bloque de este reto', color: 'slate' }]
+  })
   for (const blockId of answer) {
     if (!blocks.some((block) => block.id === blockId)) {
-      blocks.push({ id: blockId, label: blockId.replace(/[_-]+/g, ' '), hint: 'Bloque de este reto', color: 'slate' })
+      const paletteBlock = scratchBlockPalette.find((block) => block.id === blockId)
+      blocks.push(paletteBlock
+        ? { id: paletteBlock.id, label: paletteBlock.label, hint: paletteBlock.hint, color: paletteBlock.color }
+        : { id: blockId, label: blockId.replace(/[_-]+/g, ' '), hint: 'Bloque de este reto', color: 'slate' })
     }
   }
   return {
@@ -151,6 +174,7 @@ let progressRefreshTimer: number | undefined
 let isRefreshingCompletionGrade = false
 let isSavingProgress = false
 let hasPendingProgressSave = false
+let blockInstanceId = 0
 
 function mapOwnSubmission(submission: TaskSubmission): TaskProgressEntry {
   return {
@@ -165,6 +189,8 @@ function mapOwnSubmission(submission: TaskSubmission): TaskProgressEntry {
 }
 
 const challenge = computed(() => challenges.value[challengeIndex.value]!)
+const challengeCount = computed(() => challenges.value.length)
+const challengeNumber = computed(() => Math.min(challengeIndex.value + 1, challengeCount.value))
 const taskStatement = computed(() => parseTaskDescription(props.classroom.subtitle).statement || 'Sigue las instrucciones que ha preparado tu profesor.')
 const totalPoints = computed(() => savedSubmission.value?.score_points ?? 0)
 const finalGrade = computed(() => {
@@ -182,6 +208,7 @@ const skippedCount = computed(() => skippedExerciseIds.value.size)
 const unreadCount = 0
 const solutionBlocks = computed(() => flattenBlocks(solution.value))
 const solutionCount = computed(() => solutionBlocks.value.length)
+const progressPercentage = computed(() => challengeCount.value ? currentProgress.value / challengeCount.value * 100 : 0)
 const leaderboard = computed<TaskLeaderboardEntry[]>(() => buildTaskLeaderboard(
   [...usersById.value.values()],
   taskSubmissions.value,
@@ -322,10 +349,6 @@ function getBlockShape(blockId: string): ScratchBlockShape {
   return getScratchBlockShape(blockId)
 }
 
-function isBlockUsed(blockId: string): boolean {
-  return solutionBlocks.value.some((block) => block.id === blockId)
-}
-
 function startPaletteDrag(event: DragEvent, blockId: string) {
   const item: DragItem = { kind: 'palette', blockId }
   draggedItem.value = item
@@ -362,10 +385,11 @@ function dropBlock(event: DragEvent, targetParentPath: number[] = [], targetInde
   const item = readDragItem(event)
   if (!item || isLocked.value) return
   if (item.kind === 'palette') {
-    if (isBlockUsed(item.blockId)) return
     const block = challenge.value.blocks.find((candidate) => candidate.id === item.blockId)
     if (!block) return
-    const next = insertBlockAtPath(solution.value, targetParentPath, targetIndex, { ...block, shape: getBlockShape(block.id), children: [] })
+    blockInstanceId += 1
+    const newBlock = createScratchBlockNode(item.blockId, `student-block-${blockInstanceId}`)
+    const next = insertBlockAtPath(solution.value, targetParentPath, targetIndex, newBlock)
     if (!next) return
     solution.value = next
   } else {
@@ -378,13 +402,14 @@ function dropBlock(event: DragEvent, targetParentPath: number[] = [], targetInde
 }
 
 function addBlock(blockId: string) {
-  if (isLocked.value || isBlockUsed(blockId)) return
+  if (isLocked.value) return
   const block = challenge.value.blocks.find((candidate) => candidate.id === blockId)
   if (!block) return
   const destinationPath = findLastOpenControl(solution.value) ?? []
   const destination = getChildrenAtPath(solution.value, destinationPath)
   if (!destination) return
-  const next = insertBlockAtPath(solution.value, destinationPath, destination.length, { ...block, shape: getBlockShape(block.id), children: [] })
+  blockInstanceId += 1
+  const next = insertBlockAtPath(solution.value, destinationPath, destination.length, createScratchBlockNode(blockId, `student-block-${blockInstanceId}`))
   if (!next) return
   solution.value = next
   feedback.value = ''
@@ -446,15 +471,12 @@ function formatScratchBlockTree(blocks: ScratchBlockNode[], depth = 0): string {
   }).join('\n')
 }
 
-function flattenBlockIds(blocks: ScratchBlockNode[]): string[] {
-  return blocks.flatMap((block) => [block.id, ...flattenBlockIds(block.children)])
-}
-
 function createAiTutorRequest(): AiTutorRequest {
   return {
     taskTitle: props.classroom.title,
     taskStatement: taskStatement.value,
-    challengeNumber: Math.min(challengeIndex.value + 1, 4),
+    challengeNumber: challengeNumber.value,
+    challengeCount: challengeCount.value,
     exerciseTitle: challenge.value.title,
     exerciseStatement: challenge.value.prompt,
     exerciseObjective: challenge.value.objective,
@@ -501,7 +523,7 @@ async function checkSolution() {
     checking.value = false
     return
   }
-  const assembledIds = flattenBlockIds(solution.value)
+  const assembledIds = flattenBlockTokens(solution.value)
   const isCorrect = assembledIds.length === challenge.value.answer.length
     && assembledIds.every((blockId, index) => blockId === challenge.value.answer[index])
 
@@ -581,8 +603,8 @@ async function finalizeCompletion() {
     return
   }
   if (submitting.value) return
-  if (completedAnswers.value.length !== 4 || (props.classroom.exercises?.length ?? 0) < 4) {
-    submissionError.value = 'No se han encontrado los cuatro ejercicios necesarios para guardar la entrega.'
+  if (completedAnswers.value.length !== challenges.value.length || (props.classroom.exercises?.length ?? 0) !== challenges.value.length) {
+    submissionError.value = `No se han encontrado las ${challenges.value.length} preguntas necesarias para guardar la entrega.`
     return
   }
   submitting.value = true
@@ -605,7 +627,7 @@ async function finalizeCompletion() {
   <main class="chat-page challenge-page">
     <header class="challenge-topbar">
       <button class="challenge-exit" type="button" @click="emit('exit')">Salir</button>
-      <div class="challenge-top-title"><span class="topbar-class-name">{{ classroom.title }}</span><span>Reto {{ Math.min(challengeIndex + 1, 4) }} de 4 · {{ classroom.course }}</span></div>
+      <div class="challenge-top-title"><span class="topbar-class-name">{{ classroom.title }}</span><span>Reto {{ challengeNumber }} de {{ challengeCount }} · {{ classroom.course }}</span></div>
       <div class="challenge-top-actions">
         <span class="timer-pill"><span class="timer-dot"></span><Clock3 :size="15" /> {{ timerLabel }}</span>
         <button class="icon-button" type="button" aria-label="Centro de ayuda" title="Centro de ayuda" @click="showHelp = true"><CircleHelp :size="17" /></button>
@@ -621,23 +643,23 @@ async function finalizeCompletion() {
         <ol class="leaderboard-list">
           <li v-for="(entry, index) in leaderboard" :key="entry.id" :class="['leaderboard-entry', { 'is-current-student': entry.isCurrent }]">
             <span class="leaderboard-rank">{{ String(index + 1).padStart(2, '0') }}</span><span class="leaderboard-avatar">{{ entry.initials }}</span>
-            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/4 retos</span><span>{{ entry.points }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${entry.completedChallenges * 25}%` }"></span></div></div>
-            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.completedChallenges >= 4 ? 'Completado' : 'En curso' }}</span>
+            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/{{ challengeCount }} retos</span><span>{{ entry.points }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${Math.min(100, entry.completedChallenges / challengeCount * 100)}%` }"></span></div></div>
+            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.completedChallenges >= challengeCount ? 'Completado' : 'En curso' }}</span>
           </li>
         </ol>
         <p v-if="!leaderboard.length" class="leaderboard-empty">Aún no hay alumnos con entregas en este reto.</p>
-        <div class="leaderboard-self-card"><Sparkles :size="17" /><span><strong>Tu posición mejora con cada reto</strong><small>Completa los 4 para aparecer en lo más alto.</small></span></div>
+        <div class="leaderboard-self-card"><Sparkles :size="17" /><span><strong>Tu posición mejora con cada reto</strong><small>Completa los {{ challengeCount }} para aparecer en lo más alto.</small></span></div>
       </aside>
 
       <section class="block-workspace" aria-label="Reto de bloques">
-        <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ Math.min(challengeIndex + 1, 4) }} DE 4</span><h1>{{ challenge.title }}</h1></div><span class="points-chip"><Sparkles :size="15" /> {{ savedSubmission?.score_points ?? '—' }} pts</span></div>
-        <div class="exercise-progress"><span :style="{ width: `${currentProgress * 25}%` }"></span></div>
+        <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ challengeNumber }} DE {{ challengeCount }}</span><h1>{{ challenge.title }}</h1></div><span class="points-chip"><Sparkles :size="15" /> {{ savedSubmission?.score_points ?? '—' }} pts</span></div>
+        <div class="exercise-progress"><span :style="{ width: `${progressPercentage}%` }"></span></div>
         <aside class="task-statement-card"><span>ENUNCIADO GENERAL DEL RETO</span><p>{{ taskStatement }}</p></aside>
         <p class="exercise-prompt">{{ challenge.prompt }}</p>
         <div class="objective-note"><Lightbulb :size="17" /><span><strong>Objetivo:</strong> {{ challenge.objective }}</span></div>
 
-        <section class="block-section"><div class="block-section-heading"><div><h2>Bloques disponibles</h2><p>Haz clic para añadir o arrastra cada bloque a tu secuencia.</p></div><span>{{ challenge.blocks.length - solutionCount }} disponibles</span></div>
-          <div class="block-palette"><button v-for="block in challenge.blocks" :key="block.id" :class="['logic-block', `scratch-${getBlockShape(block.id)}`, { 'block-used': isBlockUsed(block.id) }]" type="button" :disabled="isBlockUsed(block.id) || isLocked" :draggable="!isBlockUsed(block.id) && !isLocked" @click="addBlock(block.id)" @dragstart="startPaletteDrag($event, block.id)" @dragend="finishDrag"><span class="palette-block-heading"><GripVertical :size="17" /><strong>{{ block.label }}</strong></span><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-slot">Arrastra bloques aquí dentro</span><small>{{ block.hint }}</small><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-foot"></span></button></div>
+        <section class="block-section"><div class="block-section-heading"><div><h2>Bloques disponibles</h2><p>Haz clic para añadir o arrastra cada bloque a tu secuencia.</p></div><span>{{ challenge.blocks.length }} bloques</span></div>
+          <div class="block-palette"><button v-for="block in challenge.blocks" :key="block.id" :class="['logic-block', `scratch-${getBlockShape(block.id)}`]" type="button" :disabled="isLocked" :draggable="!isLocked" @click="addBlock(block.id)" @dragstart="startPaletteDrag($event, block.id)" @dragend="finishDrag"><span class="palette-block-heading"><GripVertical :size="17" /><strong>{{ block.label }}</strong></span><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-slot">Arrastra bloques aquí dentro</span><small>{{ block.hint }}</small><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-foot"></span></button></div>
         </section>
 
         <section class="sequence-section"><div class="block-section-heading"><div><h2>Tu secuencia de bloques</h2><p>Encaja los bloques de arriba abajo; arrastra para reordenar o anidar.</p></div><span>{{ solutionCount }} bloques</span></div>
@@ -1045,7 +1067,6 @@ async function finalizeCompletion() {
 .palette-control-slot { display: grid; min-height: 42px; place-items: center; margin: 0 7px 0 0; padding: 7px; border-left: 10px solid #FF8C1A; border-radius: 0 8px 0 0; color: #a45b11; background: #fff5e8; font-size: 12px; font-weight: 650; text-align: center; text-shadow: none; }
 .palette-control-foot { height: 15px; margin-right: 7px; border-left: 10px solid #FF8C1A; border-bottom: 7px solid #FF8C1A; border-radius: 0 0 0 7px; }
 .logic-block > small { padding: 4px 11px 9px; font-size: 12px; opacity: .9; }
-.logic-block.block-used { opacity: .4; }
 .solution-dropzone {
   display: flex;
   min-height: 220px;
