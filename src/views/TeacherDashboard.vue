@@ -26,10 +26,11 @@ type SubmissionStudent = {
 type ManagedTask = { id: string; title: string; subtitle: string; course: string; icon: string; isNew: false }
 type ExerciseDraft = { title: string; prompt: string; objective: string }
 
-const props = defineProps<{ user: User }>()
+const props = defineProps<{ user: User; createdTask?: Task | null }>()
 const emit = defineEmits<{
   logout: []
   updateName: [name: string]
+  createTask: [classId: string]
 }>()
 
 const tasks = ref<Task[]>([])
@@ -212,7 +213,14 @@ const dateLabel = new Date().toLocaleDateString('es-ES', { weekday: 'long', day:
 let submissionsRefreshTimer: number | undefined
 
 onMounted(() => {
-  void loadDashboard()
+  void loadDashboard().then(async () => {
+    const task = props.createdTask
+    if (!task || !tasks.value.some((entry) => entry.id === task.id)) return
+    selectedSchoolClassId.value = task.class_id ?? selectedSchoolClassId.value
+    taskClassFilter.value = task.class_id ?? 'all'
+    newTaskClassId.value = task.class_id ?? ''
+    await selectTask(task.id)
+  })
   submissionsRefreshTimer = window.setInterval(() => {
     if (activeClassId.value && !loading.value && !grading.value) void refreshSubmissions(activeClassId.value)
   }, 15000)
@@ -322,8 +330,11 @@ function beginTaskCreation() {
     showSchoolClassCreate.value = true
     return
   }
-  if (!newTaskClassId.value) newTaskClassId.value = activeTask.value?.class_id ?? selectedSchoolClassId.value
-  showTaskClassSelection.value = true
+  if (!teacherClasses.value.some((schoolClass) => schoolClass.id === newTaskClassId.value)) {
+    newTaskClassId.value = activeTask.value?.class_id ?? selectedSchoolClassId.value ?? teacherClasses.value[0]?.id ?? ''
+  }
+  if (!newTaskClassId.value) newTaskClassId.value = teacherClasses.value[0]?.id ?? ''
+  emit('createTask', newTaskClassId.value)
 }
 
 function continueTaskCreation() {
@@ -364,10 +375,15 @@ function makeTaskPayload(title: string, course: string, statement: string, task?
     prompt: exercise.prompt.trim(),
     reference_representation: createProgramRepresentation(exerciseTemplates[index]?.blocks ?? []),
   }))
+  const taskMetadata = task ? parseTaskDescription(task.description) : null
   return {
     class_id: resolvedClassId,
     title,
-    description: serializeTaskDescription({ course, statement }),
+    description: serializeTaskDescription({
+      course,
+      statement,
+      ...(taskMetadata?.exercise_metadata ? { exercise_metadata: taskMetadata.exercise_metadata } : {}),
+    }),
     due_at: task?.due_at ?? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
     exercises,
   }

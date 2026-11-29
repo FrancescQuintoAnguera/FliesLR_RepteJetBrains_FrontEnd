@@ -1,5 +1,5 @@
 export type ScratchBlockShape = 'hat' | 'control' | 'motion' | 'coral' | 'amber' | 'sensing' | 'action'
-export type ScratchBlockNode = { id: string; label: string; hint: string; color: string; shape: ScratchBlockShape; children: ScratchBlockNode[]; customToken?: boolean }
+export type ScratchBlockNode = { id: string; token?: string; label: string; hint: string; color: string; shape: ScratchBlockShape; children: ScratchBlockNode[]; customToken?: boolean }
 
 type ScratchTokenDefinition = { label: string; hint: string; shape: ScratchBlockShape }
 type RepresentationNode = { id: string; type: string; fields: Record<string, unknown>; source: Record<string, unknown> }
@@ -22,6 +22,12 @@ const scratchTokenDefinitions: Record<string, ScratchTokenDefinition> = {
   jump: { label: 'Saltar la roca', hint: 'Evitar un obstáculo', shape: 'action' },
   condition: { label: 'Si se cumple la condición', hint: 'Una condición', shape: 'control' },
 }
+
+export const scratchBlockPalette = Object.entries(scratchTokenDefinitions).map(([id, definition]) => ({
+  id,
+  ...definition,
+  color: definition.shape,
+}))
 
 const scratchTokenAliases: Record<string, string> = {
   al_iniciar: 'start',
@@ -78,7 +84,7 @@ export function createScratchBlockRepresentation(blocks: ScratchBlockNode[]) {
 
     for (const block of stack) {
       const nodeId = `block-${++nodeIndex}`
-      nodes.push({ id: nodeId, type: block.id, fields: {} })
+      nodes.push({ id: nodeId, type: block.token ?? block.id, fields: {} })
       firstNodeId ??= nodeId
 
       if (previousNodeId) {
@@ -149,6 +155,7 @@ function makeScratchBlock(token: string, id: string, fields: Record<string, unkn
 
   return {
     id,
+    token: canonical,
     label: label || 'Bloque personalizado',
     hint: definition?.hint ?? 'Bloque personalizado enviado por el alumno',
     color: definition?.shape ?? 'action',
@@ -156,6 +163,10 @@ function makeScratchBlock(token: string, id: string, fields: Record<string, unkn
     children,
     ...(!definition ? { customToken: true } : {}),
   }
+}
+
+export function createScratchBlockNode(token: string, id: string): ScratchBlockNode {
+  return makeScratchBlock(token, id)
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -281,6 +292,10 @@ export function parseScratchBlockAnswer(value: unknown): ScratchBlockNode[] {
 
 export function flattenBlocks(blocks: ScratchBlockNode[]): ScratchBlockNode[] {
   return blocks.flatMap((block) => [block, ...flattenBlocks(block.children)])
+}
+
+export function flattenBlockTokens(blocks: ScratchBlockNode[]): string[] {
+  return blocks.flatMap((block) => [block.token ?? block.id, ...flattenBlockTokens(block.children)])
 }
 
 export function cloneBlocks(blocks: ScratchBlockNode[]): ScratchBlockNode[] {
