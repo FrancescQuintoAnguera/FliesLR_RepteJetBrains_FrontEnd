@@ -162,7 +162,7 @@ function relayRemove(path: number[]) {
 <style scoped>
 .scratch-script-entry { position: relative; z-index: 1; width: min(100%, 410px); }
 .scratch-script-entry + .scratch-script-entry { margin-top: -2px; }
-.scratch-block-assembly { --block-fill: #4c97ff; --block-border: #3373cc; position: relative; z-index: 1; width: 100%; max-width: 100%; border: 2px solid var(--block-border); border-bottom-width: 3px; border-radius: 8px; color: #fff; background: var(--block-fill); box-shadow: 0 2px 0 #0f172a18; cursor: grab; text-shadow: 0 1px 1px rgba(0, 0, 0, .2); }
+.scratch-block-assembly { --block-fill: color-mix(in srgb, var(--primary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--primary) 68%, var(--surface)); position: relative; z-index: 1; width: 100%; max-width: 100%; border: 2px solid var(--block-border); border-bottom-width: 3px; border-radius: 8px; color: var(--text); background: var(--block-fill); box-shadow: 0 2px 0 color-mix(in srgb, var(--text) 9%, transparent); cursor: grab; text-shadow: 0 1px 1px color-mix(in srgb, var(--text) 20%, transparent); }
 .scratch-block-assembly:active { cursor: grabbing; }
 .scratch-block-assembly::before, .scratch-block-assembly::after { position: absolute; z-index: 2; left: 28px; width: 24px; height: 9px; content: ""; border: 2px solid var(--block-border); background: var(--block-fill); pointer-events: none; }
 .scratch-block-assembly::before { top: -8px; border-bottom: 0; border-radius: 7px 7px 0 0; }
@@ -170,32 +170,32 @@ function relayRemove(path: number[]) {
 .scratch-block-assembly.scratch-hat { border-radius: 20px 20px 6px 6px; }
 .scratch-block-assembly.scratch-hat::before { display: none; }
 .scratch-block-assembly.scratch-hat .scratch-block-heading { min-height: 48px; padding-left: 18px; border-radius: 18px 18px 4px 4px; }
-.scratch-block-assembly.scratch-control { --block-fill: #ff8c1a; --block-border: #db6e00; overflow: visible; border-left: 16px solid #ff8c1a; border-radius: 8px; }
+.scratch-block-assembly.scratch-control { --block-fill: color-mix(in srgb, var(--secondary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--secondary) 68%, var(--surface)); overflow: visible; border-left: 16px solid color-mix(in srgb, var(--secondary) 30%, transparent); border-radius: 8px; }
 .scratch-block-assembly.scratch-control::before { left: 24px; }
 .scratch-block-assembly.scratch-control::after { left: 24px; }
-.scratch-block-assembly.scratch-motion { --block-fill: #4c97ff; --block-border: #3373cc; }
-.scratch-block-assembly.scratch-coral { --block-fill: #ff661a; --block-border: #cc4b00; }
-.scratch-block-assembly.scratch-amber { --block-fill: #ffbf00; --block-border: #cc9900; }
-.scratch-block-assembly.scratch-sensing { --block-fill: #0f9fbd; --block-border: #087c99; }
-.scratch-block-assembly.scratch-action { --block-fill: #21a884; --block-border: #148467; }
+.scratch-block-assembly.scratch-motion { --block-fill: color-mix(in srgb, var(--primary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--primary) 68%, var(--surface)); }
+.scratch-block-assembly.scratch-coral { --block-fill: color-mix(in srgb, var(--secondary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--secondary) 68%, var(--surface)); }
+.scratch-block-assembly.scratch-amber { --block-fill: color-mix(in srgb, var(--secondary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--secondary) 68%, var(--surface)); }
+.scratch-block-assembly.scratch-sensing { --block-fill: color-mix(in srgb, var(--primary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--primary) 68%, var(--surface)); }
+.scratch-block-assembly.scratch-action { --block-fill: color-mix(in srgb, var(--primary) 36%, var(--surface)); --block-border: color-mix(in srgb, var(--primary) 68%, var(--surface)); }
 .scratch-block-heading { position: relative; display: flex; min-height: 48px; align-items: center; gap: 9px; padding: 8px 10px 8px 13px; }
 .scratch-block-heading > svg { flex: 0 0 auto; opacity: .8; }
 .scratch-block-heading > strong { min-width: 0; flex: 1; font-size: 15.5px; font-weight: 750; line-height: 1.3; overflow-wrap: anywhere; }
 .scratch-block-controls { display: flex; flex: 0 0 auto; gap: 2px; opacity: 0; transition: opacity .15s ease; }
 .scratch-block-assembly:hover .scratch-block-controls, .scratch-block-assembly:focus-within .scratch-block-controls { opacity: 1; }
-.scratch-block-controls button { display: grid; width: 26px; height: 26px; place-items: center; padding: 0; border: 1px solid #ffffff72; border-radius: 7px; color: #fff; background: #0000001b; cursor: pointer; }
-.scratch-block-controls button:hover:not(:disabled) { background: #00000036; }
+.scratch-block-controls button { display: grid; width: 26px; height: 26px; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 7px; color: var(--text); background: color-mix(in srgb, var(--canvas) 11%, transparent); cursor: pointer; }
+.scratch-block-controls button:hover:not(:disabled) { background: color-mix(in srgb, var(--canvas) 21%, transparent); }
 .scratch-block-controls button:disabled { opacity: .45; cursor: not-allowed; }
-.scratch-control-slot { position: relative; display: flex; min-height: 60px; flex-direction: column; align-items: flex-start; gap: 0; margin: 0 7px 0 0; padding: 10px 10px 8px; border-left: 10px solid #ff8c1a; border-radius: 0 9px 0 0; background: #fff5e8; text-shadow: none; }
-.scratch-slot-hint { display: grid; min-height: 42px; align-self: stretch; place-items: center; padding: 8px; border: 1px dashed #efad68; border-radius: 7px; color: #a45b11; font-size: 13px; font-weight: 650; text-align: center; }
-.scratch-control-slot.is-active { background: #fff0d9; box-shadow: inset 0 0 0 2px #ffc36f; }
-.scratch-control-foot { position: relative; height: 17px; margin-right: 7px; border-left: 10px solid #ff8c1a; border-bottom: 7px solid #ff8c1a; border-radius: 0 0 0 7px; }
-.scratch-control-foot > span { position: absolute; right: 0; bottom: -7px; width: 48%; height: 7px; border-radius: 0 0 6px 0; background: #ff8c1a; }
-.scratch-snap-marker { position: relative; z-index: 4; height: 0; margin: 0; border-top: 0 solid #a5b4fc; transition: height .12s ease, box-shadow .12s ease; }
-.scratch-snap-marker.is-active { height: 6px; margin: 0 0 -4px; border: 0; border-radius: 99px; background: #a5b4fc; box-shadow: 0 0 0 3px #818cf866, 0 0 15px #6366f1; }
+.scratch-control-slot { position: relative; display: flex; min-height: 60px; flex-direction: column; align-items: flex-start; gap: 0; margin: 0 7px 0 0; padding: 10px 10px 8px; border-left: 10px solid color-mix(in srgb, var(--secondary) 30%, transparent); border-radius: 0 9px 0 0; background: var(--surface); text-shadow: none; }
+.scratch-slot-hint { display: grid; min-height: 42px; align-self: stretch; place-items: center; padding: 8px; border: 1px dashed color-mix(in srgb, var(--secondary) 30%, transparent); border-radius: 7px; color: var(--secondary-ink); font-size: 13px; font-weight: 650; text-align: center; }
+.scratch-control-slot.is-active { background: color-mix(in srgb, var(--secondary) 10%, var(--surface)); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent); }
+.scratch-control-foot { position: relative; height: 17px; margin-right: 7px; border-left: 10px solid color-mix(in srgb, var(--secondary) 30%, transparent); border-bottom: 7px solid color-mix(in srgb, var(--secondary) 30%, transparent); border-radius: 0 0 0 7px; }
+.scratch-control-foot > span { position: absolute; right: 0; bottom: -7px; width: 48%; height: 7px; border-radius: 0 0 6px 0; background: var(--secondary); }
+.scratch-snap-marker { position: relative; z-index: 4; height: 0; margin: 0; border-top: 0 solid color-mix(in srgb, var(--primary) 30%, transparent); transition: height .12s ease, box-shadow .12s ease; }
+.scratch-snap-marker.is-active { height: 6px; margin: 0 0 -4px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--primary) 10%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 40%, transparent), 0 0 15px color-mix(in srgb, var(--primary) 12%, transparent); }
 .scratch-snap-after.is-active { margin: -4px 0 0; }
 .scratch-inner-end { position: relative; z-index: 3; display: grid; min-height: 8px; place-items: center; align-self: stretch; color: transparent; font-size: 0; }
-.scratch-inner-end.is-active { min-height: 6px; border-radius: 99px; background: #818cf8; box-shadow: 0 0 0 3px #818cf866, 0 0 12px #6366f1; }
+.scratch-inner-end.is-active { min-height: 6px; border-radius: 99px; background: color-mix(in srgb, var(--primary) 12%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 40%, transparent), 0 0 12px color-mix(in srgb, var(--primary) 12%, transparent); }
 .scratch-block-assembly.is-locked { cursor: default; }
 .scratch-block-assembly.is-compact { width: min(100%, 300px); border-radius: 6px; }
 .scratch-block-assembly.is-compact::before, .scratch-block-assembly.is-compact::after { left: 20px; width: 18px; height: 6px; }
@@ -211,7 +211,7 @@ function relayRemove(path: number[]) {
 .scratch-block-assembly.is-compact .scratch-slot-hint { min-height: 22px; padding: 4px; font-size: 9px; }
 .scratch-block-assembly.is-compact .scratch-control-foot { height: 10px; margin-right: 5px; border-left-width: 7px; border-bottom-width: 5px; }
 .scratch-block-assembly.is-compact .scratch-control-foot > span { bottom: -5px; height: 5px; }
-.scratch-block-assembly.is-custom { width: fit-content; max-width: 100%; padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 999px; color: #475569; background: #f1f5f9; box-shadow: none; text-shadow: none; cursor: default; }
+.scratch-block-assembly.is-custom { width: fit-content; max-width: 100%; padding: 4px 8px; border: 1px solid var(--line); border-radius: 999px; color: color-mix(in srgb, var(--text) 70%, transparent); background: var(--surface); box-shadow: none; text-shadow: none; cursor: default; }
 .scratch-block-assembly.is-custom::before, .scratch-block-assembly.is-custom::after { display: none; }
 .scratch-custom-token { font-size: 10px; font-weight: 650; overflow-wrap: anywhere; }
 

@@ -303,8 +303,8 @@ function goHome() {
 
 <style scoped>
 .grade-badge.is-failing {
-  color: #991b1b;
-  background: #fef2f2;
-  border-color: #fecaca;
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line);
 }
 </style>
