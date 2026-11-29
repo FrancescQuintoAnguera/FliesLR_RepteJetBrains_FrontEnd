@@ -10,6 +10,7 @@ const props = defineProps<{
   index: number
   siblingCount: number
   locked: boolean
+  compact?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -23,6 +24,7 @@ const emit = defineEmits<{
 const activeSnap = ref<'before' | 'after' | 'inside' | null>(null)
 
 function setSnap(event: DragEvent) {
+  if (props.locked) return
   event.preventDefault()
   const element = event.currentTarget as HTMLElement
   activeSnap.value = event.clientY < element.getBoundingClientRect().top + element.offsetHeight / 2 ? 'before' : 'after'
@@ -30,15 +32,18 @@ function setSnap(event: DragEvent) {
 
 function dropAt(event: DragEvent, position: number) {
   activeSnap.value = null
+  if (props.locked) return
   emit('dropAt', event, props.parentPath, position)
 }
 
 function dropInside(event: DragEvent) {
   activeSnap.value = null
+  if (props.locked) return
   emit('dropAt', event, props.path, props.block.children.length)
 }
 
 function dropOnBlock(event: DragEvent) {
+  if (props.locked) return
   const element = event.currentTarget as HTMLElement
   const position = event.clientY < element.getBoundingClientRect().top + element.offsetHeight / 2 ? 'before' : 'after'
   dropAt(event, props.index + (position === 'after' ? 1 : 0))
@@ -62,8 +67,9 @@ function relayRemove(path: number[]) {
 </script>
 
 <template>
-  <div class="scratch-script-entry">
+  <div :class="['scratch-script-entry', { 'is-compact': compact }]">
     <div
+      v-if="!locked"
       class="scratch-snap-marker"
       :class="{ 'is-active': activeSnap === 'before' }"
       aria-hidden="true"
@@ -72,18 +78,21 @@ function relayRemove(path: number[]) {
       @drop.stop="dropAt($event, index)"
     ></div>
     <div
-      :class="['scratch-block-assembly', `scratch-${block.shape}`, { 'is-locked': locked }]"
+      :class="['scratch-block-assembly', `scratch-${block.shape}`, { 'is-locked': locked, 'is-compact': compact, 'is-custom': block.customToken }]"
       :draggable="!locked"
       @dragstart="emit('dragStart', $event, path)"
       @dragend="emit('dragEnd')"
       @dragover.prevent="setSnap"
       @drop.stop="dropOnBlock"
     >
-      <template v-if="block.shape === 'control'">
+      <template v-if="block.customToken">
+        <span class="scratch-custom-token">{{ block.label }}</span>
+      </template>
+      <template v-else-if="block.shape === 'control'">
         <div class="scratch-block-heading">
-          <GripVertical :size="18" />
+          <GripVertical v-if="!locked" :size="18" />
           <strong>{{ block.label }}</strong>
-          <div class="scratch-block-controls" draggable="false">
+          <div v-if="!locked" class="scratch-block-controls" draggable="false">
             <button type="button" aria-label="Mover arriba" :disabled="locked || index === 0" @click.stop="emit('reorder', path, -1)"><ArrowUp :size="15" /></button>
             <button type="button" aria-label="Mover abajo" :disabled="locked || index === siblingCount - 1" @click.stop="emit('reorder', path, 1)"><ArrowDown :size="15" /></button>
             <button type="button" :aria-label="`Quitar ${block.label}`" :disabled="locked" @click.stop="emit('remove', path)"><X :size="15" /></button>
@@ -92,11 +101,11 @@ function relayRemove(path: number[]) {
         <div
           class="scratch-control-slot"
           :class="{ 'is-active': activeSnap === 'inside' }"
-          @dragover.stop.prevent="activeSnap = 'inside'"
-          @dragleave="activeSnap = null"
+          @dragover.stop.prevent="!locked && (activeSnap = 'inside')"
+          @dragleave="!locked && (activeSnap = null)"
           @drop.stop="dropInside"
         >
-          <span v-if="!block.children.length" class="scratch-slot-hint">Arrastra bloques aquí dentro</span>
+          <span v-if="!block.children.length && !locked" class="scratch-slot-hint">Arrastra bloques aquí dentro</span>
           <ScratchScriptBlock
             v-for="(child, childIndex) in block.children"
             :key="child.id"
@@ -106,6 +115,7 @@ function relayRemove(path: number[]) {
             :index="childIndex"
             :sibling-count="block.children.length"
             :locked="locked"
+            :compact="compact"
             @drag-start="relayDragStart"
             @drag-end="emit('dragEnd')"
             @drop-at="relayDropAt"
@@ -113,6 +123,7 @@ function relayRemove(path: number[]) {
             @remove="relayRemove"
           />
           <div
+            v-if="!locked"
             class="scratch-inner-end"
             :class="{ 'is-active': activeSnap === 'inside' }"
             @dragover.stop.prevent="activeSnap = 'inside'"
@@ -126,9 +137,9 @@ function relayRemove(path: number[]) {
       </template>
       <template v-else>
         <div class="scratch-block-heading">
-          <GripVertical :size="18" />
+          <GripVertical v-if="!locked" :size="18" />
           <strong>{{ block.label }}</strong>
-          <div class="scratch-block-controls" draggable="false">
+          <div v-if="!locked" class="scratch-block-controls" draggable="false">
             <button type="button" aria-label="Mover arriba" :disabled="locked || index === 0" @click.stop="emit('reorder', path, -1)"><ArrowUp :size="15" /></button>
             <button type="button" aria-label="Mover abajo" :disabled="locked || index === siblingCount - 1" @click.stop="emit('reorder', path, 1)"><ArrowDown :size="15" /></button>
             <button type="button" :aria-label="`Quitar ${block.label}`" :disabled="locked" @click.stop="emit('remove', path)"><X :size="15" /></button>
@@ -137,6 +148,7 @@ function relayRemove(path: number[]) {
       </template>
     </div>
     <div
+      v-if="!locked"
       class="scratch-snap-marker scratch-snap-after"
       :class="{ 'is-active': activeSnap === 'after' }"
       aria-hidden="true"
@@ -185,6 +197,23 @@ function relayRemove(path: number[]) {
 .scratch-inner-end { position: relative; z-index: 3; display: grid; min-height: 8px; place-items: center; align-self: stretch; color: transparent; font-size: 0; }
 .scratch-inner-end.is-active { min-height: 6px; border-radius: 99px; background: #818cf8; box-shadow: 0 0 0 3px #818cf866, 0 0 12px #6366f1; }
 .scratch-block-assembly.is-locked { cursor: default; }
+.scratch-block-assembly.is-compact { width: min(100%, 300px); border-radius: 6px; }
+.scratch-block-assembly.is-compact::before, .scratch-block-assembly.is-compact::after { left: 20px; width: 18px; height: 6px; }
+.scratch-block-assembly.is-compact::before { top: -6px; }
+.scratch-block-assembly.is-compact::after { bottom: -6px; }
+.scratch-block-assembly.is-compact.scratch-hat { border-radius: 13px 13px 5px 5px; }
+.scratch-block-assembly.is-compact.scratch-hat .scratch-block-heading { min-height: 31px; border-radius: 12px 12px 3px 3px; }
+.scratch-block-assembly.is-compact.scratch-control { border-left-width: 10px; }
+.scratch-block-assembly.is-compact.scratch-control::before, .scratch-block-assembly.is-compact.scratch-control::after { left: 17px; }
+.scratch-block-assembly.is-compact .scratch-block-heading { min-height: 31px; gap: 5px; padding: 5px 7px; }
+.scratch-block-assembly.is-compact .scratch-block-heading > strong { font-size: 11px; }
+.scratch-block-assembly.is-compact .scratch-control-slot { min-height: 31px; margin-right: 5px; padding: 5px 6px; border-left-width: 7px; }
+.scratch-block-assembly.is-compact .scratch-slot-hint { min-height: 22px; padding: 4px; font-size: 9px; }
+.scratch-block-assembly.is-compact .scratch-control-foot { height: 10px; margin-right: 5px; border-left-width: 7px; border-bottom-width: 5px; }
+.scratch-block-assembly.is-compact .scratch-control-foot > span { bottom: -5px; height: 5px; }
+.scratch-block-assembly.is-custom { width: fit-content; max-width: 100%; padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 999px; color: #475569; background: #f1f5f9; box-shadow: none; text-shadow: none; cursor: default; }
+.scratch-block-assembly.is-custom::before, .scratch-block-assembly.is-custom::after { display: none; }
+.scratch-custom-token { font-size: 10px; font-weight: 650; overflow-wrap: anywhere; }
 
 @media (max-width: 680px) {
   .scratch-script-entry { width: 100%; }
