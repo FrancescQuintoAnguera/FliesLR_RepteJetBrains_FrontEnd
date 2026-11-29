@@ -13,6 +13,7 @@
   "dependencies": {
     "lucide-vue-next": "^1.0.0",
     "pinia": "^4.0.3",
+    "sienna-accessibility": "^2.2.333",
     "vue": "^3.5.42",
     "vue-router": "^5.3.1"
   },
