@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Copy, Download, Edit3, Filter, GraduationCap, MessageCircle, Plus, Search, Settings2, Sparkles, Users, X } from 'lucide-vue-next'
-import type { ClassRecord, StudentStatus, Task, TaskGradePayload, TaskWritePayload, TeacherTaskSubmission, User, UserDirectoryEntry } from '../services/api'
+import type { ClassRecord, StudentStatus, Task, SchoolClass, TaskGradePayload, TaskWritePayload, TeacherTaskSubmission, User, UserDirectoryEntry, TaskTracking } from '../services/api'
 import { ApiError, classApi, createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 import ScratchScriptBlock from '../components/ScratchScriptBlock.vue'
@@ -38,6 +38,8 @@ const students = ref<User[]>([])
 const teacherClasses = ref<ClassRecord[]>([])
 const classStudentDirectory = ref<UserDirectoryEntry[]>([])
 const submissions = ref<TeacherTaskSubmission[]>([])
+const tracking = ref<TaskTracking | null>(null)
+const schoolClasses = ref<SchoolClass[]>([])
 const activeClassId = ref('')
 const selectedStudentId = ref('')
 const loading = ref(true)
@@ -183,10 +185,7 @@ watch(selectedStudentId, () => {
 function getGlobalGrade(submission: TeacherTaskSubmission | null): number | null {
   if (!submission) return null
   if (typeof submission.grade === 'number' && Number.isFinite(submission.grade)) return submission.grade
-  const task = activeTask.value
-  return submission.score_points !== null && task && task.total_points > 0
-    ? Number((submission.score_points / task.total_points * 10).toFixed(1))
-    : null
+  return null
 }
 
 function isSubmissionGraded(submission: TeacherTaskSubmission | null): boolean {
@@ -206,8 +205,14 @@ function enrolledStudentLabel(schoolClass: ClassRecord): string {
 }
 
 const participation = computed(() => {
+  if (tracking.value) return Math.round(tracking.value.participation)
   const enrolledCount = enrolledStudentCount(activeSchoolClass.value)
   return enrolledCount > 0 ? Math.min(100, Math.round((latestSubmissions.value.length / enrolledCount) * 100)) : 0
+})
+const studentsWithSubmissions = computed(() => tracking.value?.students_with_submissions ?? latestSubmissions.value.length)
+const averageTime = computed(() => {
+  const value = tracking.value?.average_time
+  return value && value !== '-' ? value : '—'
 })
 const dateLabel = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })
 let submissionsRefreshTimer: number | undefined
@@ -266,9 +271,15 @@ async function loadDashboard() {
 
 async function loadSubmissions(taskId: string) {
   if (props.user.role !== 'teacher') return
-  const taskSubmissions = taskId ? await taskApi.getTaskSubmissions(taskId, props.user.role) : []
+  const [taskSubmissions, taskTracking] = taskId
+    ? await Promise.all([
+        taskApi.getTaskSubmissions(taskId, props.user.role),
+        taskApi.getTaskTracking(taskId),
+      ])
+    : [[], null]
   if (taskId !== activeClassId.value) return
   submissions.value = taskSubmissions
+  tracking.value = taskTracking
   selectedStudentId.value = latestSubmissionId()
 }
 
@@ -276,9 +287,13 @@ async function refreshSubmissions(taskId: string) {
   if (props.user.role !== 'teacher') return
   const selectedSubmissionId = selectedStudentId.value
   try {
-    const taskSubmissions = await taskApi.getTaskSubmissions(taskId, props.user.role)
+    const [taskSubmissions, taskTracking] = await Promise.all([
+      taskApi.getTaskSubmissions(taskId, props.user.role),
+      taskApi.getTaskTracking(taskId),
+    ])
     if (taskId !== activeClassId.value) return
     submissions.value = taskSubmissions
+    tracking.value = taskTracking
     selectedStudentId.value = taskSubmissions.some((submission) => submission.id === selectedSubmissionId)
       ? selectedSubmissionId
       : latestSubmissionId()
@@ -354,7 +369,7 @@ function formatSubmittedAt(value: string) {
 const exerciseTemplates: (ExerciseDraft & { blocks: string[] })[] = [
   { title: 'El robot que nunca se detiene', prompt: 'Guía a Bit por el pasillo, gira si detecta un obstáculo y después avanza.', objective: 'Repite la comprobación; si hay obstáculo, gira y después avanza.', blocks: ['start', 'repeat', 'obstacle', 'turn', 'move'] },
   { title: 'Una condición para las plantas', prompt: 'Al iniciar, repite 5 veces: lee la humedad y, si la planta está seca, riégala; después espera 1 segundo.', objective: 'Ordena los bloques para iniciar, repetir cinco veces, leer la humedad, regar solo si está seca y esperar 1 segundo.', blocks: ['start', 'repeat', 'check', 'dry', 'water', 'wait'] },
-  { title: '¿Cuántos puntos aparecerán?', prompt: 'Inicializa el marcador en 2, suma 2 puntos durante tres repeticiones y muestra el resultado al terminar.', objective: 'Pon los puntos a 2, repite tres veces la suma de 2 puntos y muestra el resultado al final.', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
+  { title: '¿Qué valor tendrá la variable?', prompt: 'Inicializa una variable en 2, súmale 2 durante tres repeticiones y muestra el resultado al terminar.', objective: 'Asigna 2 a la variable, repite tres veces la suma de 2 y muestra su valor al final.', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
   { title: 'El camino hasta la bandera', prompt: 'Ayuda a Bit a llegar a la bandera: avanza, salta si encuentra la roca y gira hacia la meta.', objective: 'Bit debe avanzar, comprobar si hay una roca, saltarla y girar hacia la bandera.', blocks: ['start', 'move', 'obstacle', 'jump', 'turn'] },
 ]
 
@@ -658,15 +673,11 @@ async function unlockStudent() {
     return
   }
   gradeError.value = ''
-  let pointsLeft = Math.round(requestedGrade / 10 * task.total_points)
   const answers: TaskGradePayload['answers'] = submission.answers.map((answer) => {
-    const maximum = task.exercises.find((exercise) => exercise.id === answer.exercise_id)?.points ?? 0
-    const pointsAwarded = Math.min(maximum, pointsLeft)
-    pointsLeft -= pointsAwarded
     const feedback = gradeFeedback.value.trim()
     return {
       exercise_id: answer.exercise_id,
-      is_correct: maximum > 0 && pointsAwarded >= maximum,
+      is_correct: answer.is_correct ?? false,
       ...(feedback ? { feedback } : {}),
     }
   })
@@ -686,7 +697,7 @@ async function unlockStudent() {
 
 function exportSubmission() {
   if (!selectedStudent.value || !selectedSubmission.value) return
-  const transcript = selectedStudent.value.answers.map((answer) => `${answer.representation.nodes.map((node) => node.type).join(' → ')} · ${answer.points_awarded} puntos`).join('\n')
+  const transcript = selectedStudent.value.answers.map((answer) => `${answer.representation.nodes.map((node) => node.type).join(' → ')} · ${answer.is_correct === null ? 'Pendiente de revisión' : answer.is_correct ? 'Correcto' : 'Necesita revisión'}${answer.duration ? ` · ${answer.duration}` : ''}`).join('\n')
   const content = `${activeClass.value.title} · ${selectedStudent.value.name}\nIntento ${selectedSubmission.value.attempt_number} · ${selectedStudent.value.elapsed}\n\n${transcript}`
   const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
@@ -733,7 +744,31 @@ function exportSummary() {
         <section v-if="selectedSchoolClass" class="class-management-card"><div class="class-management-copy"><span class="welcome-kicker">CLASE SELECCIONADA</span><h2>{{ selectedSchoolClass.name }}</h2><p><strong>{{ enrolledStudentCount(selectedSchoolClass) }}</strong> {{ enrolledStudentCount(selectedSchoolClass) === 1 ? 'alumno inscrito' : 'alumnos inscritos' }}</p></div><div class="class-management-actions"><button class="button class-secondary-button" type="button" @click="copySchoolClassInstructions"><Copy :size="15" /> Copiar acceso</button><button class="button class-secondary-button" type="button" @click="beginEditingSchoolClass"><Edit3 :size="15" /> Editar clase</button><button class="button class-danger-button" type="button" @click="deleteSchoolClass"><X :size="15" /> Eliminar clase</button></div></section>
         <div class="teacher-title-row"><div><div class="live-eyebrow"><span class="live-dot"></span> ENTREGAS DEL ALUMNADO</div><h1>Seguimiento del reto<span class="heading-period">.</span></h1><p>Consulta las entregas y guarda las notas en el servidor.</p></div><button class="button class-action-button" type="button" :disabled="!activeClass.id" @click="copyTaskName"><span>◉</span> Compartir reto <ArrowRight :size="15" /></button></div>
 
-        <section class="live-alert-banner"><div class="live-stats"><div class="live-stat"><span class="stat-icon stat-violet"><Users :size="17" /></span><span><strong>{{ latestSubmissions.length }}</strong><small>alumnos con entregas</small></span></div><div class="live-stat"><span class="stat-icon stat-mint"><Clock3 :size="17" /></span><span><strong>—</strong><small>tiempo medio</small></span></div><div class="live-stat"><span class="stat-icon stat-blue"><Activity :size="17" /></span><span><strong>{{ participation }}%</strong><small>participación</small></span></div></div><div class="stuck-alert"><span class="alert-icon"><MessageCircle :size="17" /></span><div><span class="alert-eyebrow">ESTADO DE LAS ENTREGAS</span><strong>{{ latestSubmissions.length ? `${latestSubmissions.length} alumnos han entregado este reto.` : 'Aún no hay alumnos con entregas en este reto.' }}</strong><small>{{ activeSubmissions.length }} entregas recibidas en total.</small></div><button type="button" @click="selectedStatus = 'all'; searchQuery = ''">Ver <ArrowRight :size="14" /></button></div></section>
+        <section class="live-alert-banner"><div class="live-stats"><div class="live-stat"><span class="stat-icon stat-violet"><Users :size="17" /></span><span><strong>{{ studentsWithSubmissions }}</strong><small>alumnos con entregas</small></span></div><div class="live-stat"><span class="stat-icon stat-mint"><Clock3 :size="17" /></span><span><strong>{{ averageTime }}</strong><small>tiempo medio</small></span></div><div class="live-stat"><span class="stat-icon stat-blue"><Activity :size="17" /></span><span><strong>{{ participation }}%</strong><small>participación</small></span></div></div><div class="stuck-alert"><span class="alert-icon"><MessageCircle :size="17" /></span><div><span class="alert-eyebrow">ESTADO DE LAS ENTREGAS</span><strong>{{ studentsWithSubmissions ? `${studentsWithSubmissions} alumnos han entregado este reto.` : 'Aún no hay alumnos con entregas en este reto.' }}</strong><small>{{ tracking?.total_submissions ?? activeSubmissions.length }} entregas recibidas en total.</small></div><button type="button" @click="selectedStatus = 'all'; searchQuery = ''">Ver <ArrowRight :size="14" /></button></div></section>
+
+        <section v-if="tracking?.exercise_metrics?.length" class="monitor-card">
+          <div class="monitor-card-header">
+            <div><h2>Tiempo por ejercicio</h2><p>Intentos completados y duración media registrada por el servidor.</p></div>
+          </div>
+          <div class="student-list" style="max-height: none">
+            <div v-for="metric in tracking.exercise_metrics" :key="metric.exercise_id" class="monitor-student-row">
+              <span class="avatar avatar-lilac">{{ metric.position + 1 }}</span>
+              <span class="monitor-student-copy"><strong>{{ metric.title }}</strong><small>{{ metric.completed_attempts }} intentos completados</small></span>
+              <span class="student-elapsed"><Clock3 :size="12" /> {{ metric.average_duration }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="tracking?.student_progress?.length" class="monitor-card">
+          <div class="monitor-card-header"><div><h2>Progreso del aula</h2><p>Estado, avance y tiempo registrado por alumno.</p></div></div>
+          <div class="student-list" style="max-height: none">
+            <div v-for="studentProgress in tracking.student_progress" :key="studentProgress.student_id" class="monitor-student-row">
+              <span class="status-indicator"><i></i></span>
+              <span class="monitor-student-copy"><strong>{{ studentProgress.student_name }}</strong><small>{{ studentProgress.topic_name ?? 'Sin tema' }} · {{ studentProgress.progress_percentage }}%</small></span>
+              <span class="student-elapsed"><Clock3 :size="12" /> {{ studentProgress.formatted_time }}</span>
+            </div>
+          </div>
+        </section>
 
         <section class="monitor-card">
           <div class="monitor-card-header"><div><h2>Una ventana al aula</h2><p>Alumnos registrados con una entrega en este reto.</p></div><div class="monitor-tools"><div class="search-box"><Search :size="15" /><input v-model="searchQuery" placeholder="Buscar alumno..." aria-label="Buscar alumno" /></div><label class="filter-button"><Filter :size="14" /><select v-model="selectedStatus" aria-label="Filtrar por estado"><option value="all">Todos los estados</option><option value="active">Pendiente de nota</option><option value="completed">Calificados</option></select><ChevronDown :size="14" /></label></div></div>

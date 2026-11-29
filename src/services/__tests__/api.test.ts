@@ -103,7 +103,7 @@ test('task progress treats 403 and 404 as unavailable without querying teacher-o
   }
 })
 
-test('task progress normalizes task-specific points and elapsed fields from the backend', async () => {
+test('task progress exposes activity fields without legacy scoring values', async () => {
   const originalFetch = globalThis.fetch
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   Object.defineProperty(globalThis, 'window', {
@@ -119,8 +119,8 @@ test('task progress normalizes task-specific points and elapsed fields from the 
   try {
     const progress = await taskApi.getTaskProgress('task-1')
     assert.deepEqual(progress, [
-      { student_id: 'student-1', student_name: 'Alba', role: 'student', points: 7, score: 6, completed_challenges: 2, elapsed_seconds: 45, current_step: 2, status: 'failed' },
-      { student_id: 'student-2', student_name: 'Bruno', role: 'student', score: 4, completed_challenges: 1, elapsed_seconds: 30 },
+      { student_id: 'student-1', student_name: 'Alba', role: 'student', completed_challenges: 2, elapsed_seconds: 45, current_step: 2, status: 'failed' },
+      { student_id: 'student-2', student_name: 'Bruno', role: 'student', completed_challenges: 1, elapsed_seconds: 30 },
     ])
   } finally {
     globalThis.fetch = originalFetch
@@ -185,7 +185,8 @@ test('my submissions normalize grade, comment, and grading timestamp aliases', a
     assert.equal(submissions[0]?.comment, 'Buen trabajo')
     assert.equal(submissions[0]?.grading_status, 'graded')
     assert.equal(submissions[0]?.graded_at, '2026-05-04T10:00:00Z')
-    assert.equal(submissions[1]?.grade, 0)
+    assert.equal(Object.hasOwn(submissions[0]!, 'score_points'), false)
+    assert.equal(submissions[1]?.grade, null)
     assert.equal(submissions[1]?.comment, 'Sigue practicando')
     assert.equal(submissions[2]?.grade, 8)
     assert.equal(submissions[2]?.comment, 'Muy bien')
@@ -197,8 +198,8 @@ test('my submissions normalize grade, comment, and grading timestamp aliases', a
     assert.equal(submissions[4]?.grade, 7)
     assert.equal(submissions[5]?.grade, null)
     assert.equal(submissions[5]?.grading_status, 'pending')
-    assert.equal(submissions[6]?.grade, 8)
-    assert.equal(submissions[6]?.status, 'graded')
+    assert.equal(submissions[6]?.grade, null)
+    assert.equal(submissions[6]?.status, 'pending')
     assert.equal(submissions[7]?.grade, null)
     assert.equal(submissions[7]?.grading_status, 'pending')
     assert.equal(submissions[8]?.grade, null)
@@ -303,8 +304,10 @@ test('task and user requests use the backend routes, bearer token, and schema pa
     await taskApi.updateTask('task-1', taskPayload)
     await taskApi.submitTask('task-1', submissionPayload)
     await taskApi.getTaskSubmissions('task-1', 'teacher')
+    await taskApi.getTaskTracking('task-1', { search: 'Alba', status: 'pending' })
+    await taskApi.getTaskSubmissionDetail('task-1', 'submission-1')
     await taskApi.getMySubmissions('task-1')
-    await taskApi.updateTaskProgress('task-1', { current_step: 2, points: 10, elapsed_seconds: 24, status: 'active' })
+    await taskApi.updateTaskProgress('task-1', { current_step: 2, elapsed_seconds: 24, status: 'active' })
     const gradedSubmission = await taskApi.gradeSubmission('task-1', 'submission-1', gradePayload)
     await userApi.getUsers()
 
@@ -319,6 +322,8 @@ test('task and user requests use the backend routes, bearer token, and schema pa
       ['/api/tasks/task-1', 'PUT'],
       ['/api/tasks/task-1/submissions', 'POST'],
       ['/api/tasks/task-1/submissions', 'GET'],
+      ['/api/tasks/task-1/tracking', 'GET'],
+      ['/api/tasks/task-1/submissions/submission-1', 'GET'],
       ['/api/tasks/task-1/submissions/me', 'GET'],
       ['/api/tasks/task-1/progress', 'POST'],
       ['/api/tasks/task-1/submissions/submission-1/grade', 'PATCH'],
@@ -328,8 +333,8 @@ test('task and user requests use the backend routes, bearer token, and schema pa
     assert.equal(new URL(calls[0]!.url).origin, 'http://127.0.0.1:8000')
     assert.deepEqual(JSON.parse(calls[2]!.body!), taskPayload)
     assert.deepEqual(JSON.parse(calls[4]!.body!), submissionPayload)
-    assert.deepEqual(JSON.parse(calls[7]!.body!), { current_step: 2, points: 10, elapsed_seconds: 24, status: 'active' })
-    assert.deepEqual(JSON.parse(calls[8]!.body!), gradePayload)
+    assert.deepEqual(JSON.parse(calls[9]!.body!), { current_step: 2, elapsed_seconds: 24, points: 0, status: 'active' })
+    assert.deepEqual(JSON.parse(calls[10]!.body!), gradePayload)
     assert.deepEqual(representation.nodes, [
       { id: 'block-1', type: 'start', fields: {} },
       { id: 'block-2', type: 'move', fields: {} },

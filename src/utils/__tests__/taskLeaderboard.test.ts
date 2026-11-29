@@ -18,33 +18,32 @@ function makeUser(id: string, role: User['role'] = 'student'): User {
 test('leaderboard includes only students active in this task and always includes the current student', () => {
   const users = [makeUser('active-1'), makeUser('active-2'), makeUser('teacher-1', 'teacher'), makeUser('inactive')]
   const taskEntries: TaskProgressEntry[] = [
-    { student_id: 'active-1', points: 3, completed_challenges: 1 },
-    { student_id: 'active-2', score: 4, completed_challenges: 2 },
-    { student_id: 'teacher-1', role: 'teacher', points: 100 },
-    { student_id: 'active-1', role: 'admin', points: 99 },
-    { student_id: 'task-student', student_name: 'Alba', role: 'student', points: 2, completed_challenges: 1 },
-    { student_id: 'not-in-directory', points: 50 },
+    { student_id: 'active-1', completed_challenges: 1, elapsed_seconds: 40 },
+    { student_id: 'active-2', completed_challenges: 2, elapsed_seconds: 35 },
+    { student_id: 'teacher-1', role: 'teacher' },
+    { student_id: 'active-1', role: 'admin' },
+    { student_id: 'task-student', student_name: 'Alba', role: 'student', completed_challenges: 1, elapsed_seconds: 50 },
+    { student_id: 'not-in-directory' },
   ]
 
   const leaderboard = buildTaskLeaderboard(users, taskEntries, makeUser('current'), 1, 25, 4)
 
-  assert.deepEqual(leaderboard.map((entry) => entry.id), ['active-2', 'active-1', 'task-student', 'current'])
+  assert.deepEqual(leaderboard.map((entry) => entry.id), ['active-2', 'current', 'active-1', 'task-student'])
   assert.equal(leaderboard.find((entry) => entry.id === 'current')?.isCurrent, true)
   assert.equal(leaderboard.find((entry) => entry.id === 'inactive'), undefined)
 })
 
-test('leaderboard preserves backend points and sorts by points, completed challenges, then elapsed time', () => {
+test('leaderboard sorts by completed challenges and elapsed time', () => {
   const currentUser = makeUser('current')
-  const users = [currentUser, makeUser('more-complete'), makeUser('faster'), makeUser('highest-points')]
+  const users = [currentUser, makeUser('more-complete'), makeUser('faster'), makeUser('less-complete')]
   const taskEntries: TaskProgressEntry[] = [
-    { student_id: 'more-complete', points: 5, completed_challenges: 3, elapsed_seconds: 30 },
-    { student_id: 'faster', score: 5, completed_challenges: 2, elapsed_seconds: 8 },
-    { student_id: 'current', points: 5, completed_challenges: 2, elapsed_seconds: 14 },
-    { student_id: 'highest-points', points: 6, completed_challenges: 0, elapsed_seconds: 40 },
+    { student_id: 'more-complete', completed_challenges: 3, elapsed_seconds: 30 },
+    { student_id: 'faster', completed_challenges: 2, elapsed_seconds: 8 },
+    { student_id: 'current', completed_challenges: 2, elapsed_seconds: 14 },
+    { student_id: 'less-complete', completed_challenges: 0, elapsed_seconds: 40 },
   ]
 
   const leaderboard = buildTaskLeaderboard(users, taskEntries, currentUser, 0, 90, 4)
 
-  assert.deepEqual(leaderboard.map((entry) => entry.id), ['highest-points', 'more-complete', 'faster', 'current'])
-  assert.deepEqual(leaderboard.map((entry) => entry.points), [6, 5, 5, 5])
+  assert.deepEqual(leaderboard.map((entry) => entry.id), ['more-complete', 'faster', 'current', 'less-complete'])
 })
