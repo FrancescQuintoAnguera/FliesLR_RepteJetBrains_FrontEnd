@@ -16,8 +16,52 @@ export interface User {
   elapsedSeconds?: number
 }
 
+export interface ClassRecord {
+  id: string
+  name: string
+  teacher_id: string
+  created_at: string
+  student_ids: string[]
+  student_count: number
+}
+
+export interface ClassCreatePayload {
+  name: string
+  password: string
+}
+
+export interface ClassUpdatePayload {
+  name?: string
+  password?: string
+}
+
+export interface ClassJoinPayload {
+  name: string
+  password: string
+}
+
+export interface JoinedClassRecord {
+  id: string
+  name: string
+  joined_at: string
+}
+
+export interface UserDirectoryEntry {
+  id?: string
+  name: string
+  email: string
+}
+
+export interface StudentCreatePayload {
+  full_name: string
+  email: string
+  password: string
+  role: 'student'
+}
+
 export interface Classroom {
   id: string
+  classId?: string | null
   title: string
   subtitle: string
   course: string
@@ -33,6 +77,7 @@ export interface Classroom {
   totalPoints?: number
   dueAt?: string
   exercises?: TaskExercise[]
+  exerciseMetadata?: TaskExerciseMetadata[]
 }
 
 export interface SchoolClass {
@@ -82,9 +127,8 @@ export interface TaskExercise {
 
 export interface TaskExerciseInput {
   title: string
-  learning_objective?: string
+  learning_objective: string
   prompt: string
-  points: number
   starter_representation?: ProgramRepresentation | null
   reference_representation: ProgramRepresentation
 }
@@ -105,18 +149,24 @@ export interface Task {
 
 export interface TaskWritePayload {
   class_id: string
+  class_id: string
   topic_id?: string
   position?: number
   title: string
   description: string
-  total_points: number
   due_at: string
   exercises: TaskExerciseInput[]
+}
+
+export interface TaskExerciseMetadata {
+  available_blocks: string[]
+  expected_blocks: ProgramRepresentation
 }
 
 export interface TaskDescriptionContent {
   course: string
   statement: string
+  exercise_metadata?: TaskExerciseMetadata[]
 }
 
 export interface TaskSubmissionAnswer {
@@ -134,6 +184,7 @@ export interface TaskSubmission {
   attempt_number: number
   submitted_at: string
   grading_status: string
+  status?: string
   score_points: number | null
   best_score: number
   points_added: number
@@ -161,10 +212,15 @@ export interface TeacherTaskSubmission {
   attempt_number: number
   submitted_at: string
   grading_status: string
+  status?: string
   score_points: number | null
   grade?: number | null
   points_added: number
   feedback: string | null
+  grade?: number | null
+  comment?: string | null
+  graded_at?: string | null
+  answers: Array<TaskSubmissionAnswer & { grading_status: string; is_correct: boolean | null; points_awarded: number; feedback: string | null }>
   answers: Array<TaskSubmissionAnswer & {
     grading_status: string
     is_correct: boolean | null
@@ -188,7 +244,16 @@ export interface TaskProgressEntry {
   completedChallenges?: number
   elapsed_seconds?: number
   submitted_at?: string | null
+  current_step?: number | string
+  status?: string
   answers?: unknown[]
+}
+
+export interface TaskProgressPayload {
+  current_step: number | string
+  points: number
+  elapsed_seconds: number
+  status: string
 }
 
 export interface ExerciseGradeInput {
@@ -198,6 +263,7 @@ export interface ExerciseGradeInput {
 }
 
 export interface TaskGradePayload {
+  grade: number
   grade: number
   answers: ExerciseGradeInput[]
   feedback?: string | null
@@ -304,6 +370,7 @@ export interface AiTutorRequest {
   taskTitle: string
   taskStatement: string
   challengeNumber: number
+  challengeCount: number
   exerciseTitle: string
   exerciseStatement: string
   exerciseObjective: string
@@ -333,9 +400,14 @@ export interface ClassMonitor {
 
 export const apiEndpoints = {
   login: '/api/auth/login',
+  register: '/api/auth/register',
   getCurrentUser: '/api/users/me',
   getUsers: '/api/users',
   updateCurrentUser: '/api/users/me',
+  classes: '/api/classes',
+  class: (classId: string) => `/api/classes/${encodeURIComponent(classId)}`,
+  joinClass: '/api/classes/join',
+  classMembership: (classId: string) => `/api/classes/${encodeURIComponent(classId)}/membership`,
   tasks: '/api/tasks',
   classes: '/api/classes',
   class: (classId: string) => `/api/classes/${encodeURIComponent(classId)}`,
@@ -354,9 +426,10 @@ export const apiEndpoints = {
     `/api/tasks/${encodeURIComponent(taskId)}/exercises/${encodeURIComponent(exerciseId)}/${action}`,
 } as const
 
-export const API_BASE_URL = 'http://localhost:8000'
+export const API_BASE_URL = 'http://127.0.0.1:8000'
 
 const accessTokenStorageKey = 'impuls.accessToken'
+const userSessionStorageKey = 'impuls.userSession'
 
 export interface LoginCredentials {
   email: string
@@ -380,12 +453,59 @@ export class RoleVerificationError extends ApiError {
   }
 }
 
+function readSessionValue(key: string): string | null {
+  if (typeof window === 'undefined') return null
+  const sessionStorage = window.sessionStorage
+  const sessionValue = sessionStorage?.getItem(key)
+  if (sessionValue) return sessionValue
+
+  const legacyValue = window.localStorage?.getItem(key) ?? null
+  if (legacyValue !== null && sessionStorage) {
+    sessionStorage.setItem(key, legacyValue)
+    window.localStorage.removeItem(key)
+  }
+  return legacyValue
+}
+
+function writeSessionValue(key: string, value: string): void {
+  if (typeof window === 'undefined') return
+  window.sessionStorage?.setItem(key, value)
+  window.localStorage?.removeItem(key)
+}
+
+export function getUserSession(): User | null {
+  const storedSession = readSessionValue(userSessionStorageKey)
+  if (!storedSession) return null
+  try {
+    const user = JSON.parse(storedSession) as Partial<User>
+    if (typeof user.id === 'string'
+      && (user.role === 'student' || user.role === 'teacher')
+      && typeof user.name === 'string'
+      && typeof user.username === 'string'
+      && typeof user.email === 'string'
+      && typeof user.group === 'string'
+      && typeof user.initials === 'string') return user as User
+  } catch {
+    // Discard invalid session data below.
+  }
+  if (typeof window !== 'undefined') window.sessionStorage?.removeItem(userSessionStorageKey)
+  return null
+}
+
+export function saveUserSession(user: User): void {
+  writeSessionValue(userSessionStorageKey, JSON.stringify(user))
+}
+
 export function clearAccessToken(): void {
-  if (typeof window !== 'undefined') window.localStorage.removeItem(accessTokenStorageKey)
+  if (typeof window === 'undefined') return
+  window.sessionStorage?.removeItem(accessTokenStorageKey)
+  window.sessionStorage?.removeItem(userSessionStorageKey)
+  window.localStorage?.removeItem(accessTokenStorageKey)
+  window.localStorage?.removeItem(userSessionStorageKey)
 }
 
 function getAccessToken(): string | null {
-  return typeof window === 'undefined' ? null : window.localStorage.getItem(accessTokenStorageKey)
+  return readSessionValue(accessTokenStorageKey)
 }
 
 async function requestApi(path: string, init: RequestInit = {}, authenticated = true, silentStatuses: readonly number[] = []): Promise<Response> {
@@ -441,6 +561,24 @@ function getArrayResponse(body: unknown): unknown[] {
   return []
 }
 
+function normalizeClassRecord(value: unknown): ClassRecord | null {
+  const record = asRecord(value)
+  if (!record) return null
+
+  const studentIds = Array.isArray(record.student_ids)
+    ? record.student_ids.filter((studentId): studentId is string => typeof studentId === 'string')
+    : []
+
+  return {
+    id: readString(record, 'id') ?? '',
+    name: readString(record, 'name') ?? '',
+    teacher_id: readString(record, 'teacher_id') ?? '',
+    created_at: readString(record, 'created_at') ?? '',
+    student_ids: studentIds,
+    student_count: typeof record.student_count === 'number' ? record.student_count : studentIds.length,
+  }
+}
+
 export function createProgramRepresentation(blockTypes: string[]): ProgramRepresentation {
   const nodes = blockTypes.map((type, index) => ({ id: `block-${index + 1}`, type, fields: {} }))
   const connections = nodes.slice(1).map((node, index) => ({
@@ -451,13 +589,41 @@ export function createProgramRepresentation(blockTypes: string[]): ProgramRepres
   return { version: '1', nodes, connections }
 }
 
-const taskDescriptionPrefix = '[[impuls-task:v1:'
+const taskDescriptionV1Prefix = '[[impuls-task:v1:'
+const taskDescriptionV2Prefix = '[[impuls-task:v2:'
 
 export function serializeTaskDescription(content: TaskDescriptionContent): string {
-  return `${taskDescriptionPrefix}${encodeURIComponent(content.course)}]]\n${content.statement}`
+  if (content.exercise_metadata) {
+    const metadata = { course: content.course, exercise_metadata: content.exercise_metadata }
+    return `${taskDescriptionV2Prefix}${encodeURIComponent(JSON.stringify(metadata))}]]\n${content.statement}`
+  }
+  return `${taskDescriptionV1Prefix}${encodeURIComponent(content.course)}]]\n${content.statement}`
 }
 
 export function parseTaskDescription(description: string): TaskDescriptionContent {
+  const versionTwoMatch = /^\[\[impuls-task:v2:([^\]]*)\]\]\r?\n([\s\S]*)$/.exec(description)
+  if (versionTwoMatch) {
+    try {
+      const metadata = asRecord(JSON.parse(decodeURIComponent(versionTwoMatch[1] ?? '')))
+      const exercises = Array.isArray(metadata?.exercise_metadata) ? metadata.exercise_metadata.flatMap((entry) => {
+        const exercise = asRecord(entry)
+        const availableBlocks = Array.isArray(exercise?.available_blocks)
+          ? exercise.available_blocks.filter((block): block is string => typeof block === 'string')
+          : []
+        const expectedBlocks = asRecord(exercise?.expected_blocks)
+        if (!expectedBlocks || !Array.isArray(expectedBlocks.nodes) || !Array.isArray(expectedBlocks.connections)) return []
+        return [{ available_blocks: availableBlocks, expected_blocks: expectedBlocks as unknown as ProgramRepresentation }]
+      }) : undefined
+      return {
+        course: readString(metadata ?? {}, 'course') ?? '',
+        statement: versionTwoMatch[2] ?? '',
+        ...(exercises ? { exercise_metadata: exercises } : {}),
+      }
+    } catch {
+      return { course: '', statement: description }
+    }
+  }
+
   const match = /^\[\[impuls-task:v1:([^\]]*)\]\]\r?\n([\s\S]*)$/.exec(description)
   if (!match) return { course: '', statement: description }
 
@@ -486,7 +652,7 @@ export async function askAiTutor(context: AiTutorRequest): Promise<string> {
     'Mantén cada respuesta concisa: entre 2 y 4 frases. Adapta tus preguntas al enunciado y al objetivo del ejercicio actual.',
     `Título de la tarea: ${context.taskTitle}`,
     `Enunciado general: ${context.taskStatement}`,
-    `Reto ${context.challengeNumber} de 4 — ${context.exerciseTitle}`,
+    `Reto ${context.challengeNumber} de ${context.challengeCount} — ${context.exerciseTitle}`,
     `Enunciado del ejercicio: ${context.exerciseStatement}`,
     `Objetivo del ejercicio: ${context.exerciseObjective}`,
     'Árbol actual de bloques del alumno (la indentación representa bloques anidados):',
@@ -560,15 +726,43 @@ function readNumber(record: BackendRecord, ...keys: string[]): number | undefine
   return undefined
 }
 
+function readSubmissionGrade(record: BackendRecord): number | null {
+  for (const candidate of [record.grade, record.manual_grade, record.score, record.auto_grade, record.teacher_grade]) {
+    if (typeof candidate !== 'number' && typeof candidate !== 'string') continue
+    const value = typeof candidate === 'string' ? candidate.trim() : candidate
+    if (value === '') continue
+    const grade = Number(value)
+    if (Number.isFinite(grade)) return grade
+  }
+  return null
+}
+
+function readAnswersGrade(answers: unknown[]): number | null {
+  if (!answers.length) return null
+  const evaluations = answers.map((answer) => asRecord(answer)?.is_correct)
+  if (evaluations.some((value) => typeof value !== 'boolean')) return null
+  const correctCount = evaluations.filter((value) => value === true).length
+  return Number((correctCount / evaluations.length * 10).toFixed(1))
+}
+
 function normalizeTaskSubmission(value: unknown): TaskSubmission | null {
   const record = asRecord(value)
   if (!record) return null
 
-  const grade = readNumber(record, 'grade', 'score', 'final_grade')
-  const comment = readString(record, 'comment', 'feedback', 'teacher_comment')
   const answers = Array.isArray(record.answers)
     ? record.answers as TaskSubmission['answers']
     : []
+  const rawAnswers = Array.isArray(record.answers) ? record.answers : []
+  const grade = readSubmissionGrade(record) ?? readAnswersGrade(rawAnswers)
+  const comment = readString(record, 'comment', 'teacher_comment', 'feedback') ?? ''
+  const hasExerciseFeedback = rawAnswers.some((answer) => {
+    const exercise = asRecord(answer)
+    return typeof exercise?.feedback === 'string' && Boolean(exercise.feedback.trim())
+  })
+  const rawStatus = readString(record, 'grading_status', 'gradingStatus', 'status')
+  const normalizedStatus = grade !== null || Boolean(comment) || hasExerciseFeedback || ['graded', 'calificado', 'completed', 'auto_graded'].includes(rawStatus?.toLowerCase() ?? '')
+    ? 'graded'
+    : rawStatus ?? 'pending'
 
   return {
     ...(record as unknown as TaskSubmission),
@@ -576,15 +770,45 @@ function normalizeTaskSubmission(value: unknown): TaskSubmission | null {
     task_id: readString(record, 'task_id', 'taskId') ?? '',
     attempt_number: readNumber(record, 'attempt_number', 'attemptNumber') ?? 1,
     submitted_at: readString(record, 'submitted_at', 'submittedAt') ?? '',
-    grading_status: readString(record, 'grading_status', 'gradingStatus') ?? (grade === undefined ? 'pending' : 'graded'),
+    grading_status: normalizedStatus,
+    status: normalizedStatus,
     score_points: readNumber(record, 'score_points', 'scorePoints') ?? null,
     best_score: readNumber(record, 'best_score', 'bestScore') ?? 0,
     points_added: readNumber(record, 'points_added', 'pointsAdded') ?? 0,
     attempts_remaining: readNumber(record, 'attempts_remaining', 'attemptsRemaining') ?? 0,
-    feedback: readString(record, 'feedback', 'comment', 'teacher_comment'),
-    grade: grade ?? null,
+    feedback: comment,
+    grade,
     comment,
     graded_at: readString(record, 'graded_at', 'gradedAt'),
+    answers,
+  }
+}
+
+function normalizeTeacherTaskSubmission(value: unknown): TeacherTaskSubmission | null {
+  const record = asRecord(value)
+  if (!record) return null
+  const submission = normalizeTaskSubmission(record)
+  if (!submission) return null
+  const answers = Array.isArray(record.answers)
+    ? record.answers as TeacherTaskSubmission['answers']
+    : []
+
+  return {
+    ...(record as unknown as TeacherTaskSubmission),
+    id: submission.id,
+    student_id: readString(record, 'student_id', 'studentId', 'user_id', 'userId') ?? '',
+    student_name: readString(record, 'student_name', 'studentName', 'full_name', 'name') ?? '',
+    student_email: readString(record, 'student_email', 'studentEmail', 'email') ?? '',
+    attempt_number: submission.attempt_number,
+    submitted_at: submission.submitted_at,
+    grading_status: submission.grading_status,
+    status: submission.status,
+    score_points: submission.score_points,
+    points_added: submission.points_added,
+    feedback: submission.comment ?? '',
+    grade: submission.grade,
+    comment: submission.comment,
+    graded_at: submission.graded_at,
     answers,
   }
 }
@@ -604,17 +828,21 @@ function normalizeTaskProgressEntry(value: unknown): TaskProgressEntry | null {
   const completedChallenges = readNumber(record, 'completed_challenges', 'completedChallenges', 'completed_exercises', 'completedExercises')
   const elapsedSeconds = readNumber(record, 'elapsed_seconds', 'elapsedSeconds')
   const submittedAt = readString(record, 'submitted_at', 'submittedAt', 'completed_at', 'completedAt')
+  const currentStep = typeof record.current_step === 'number' || typeof record.current_step === 'string' ? record.current_step : undefined
+  const status = readString(record, 'status')
 
   return {
     student_id: studentId,
     ...(studentName ? { student_name: studentName } : {}),
     ...(studentEmail ? { student_email: studentEmail } : {}),
-    ...(role ? { role } : {}),
+    role: role ?? 'student',
     ...(points === undefined ? {} : { points }),
     ...(score === undefined ? {} : { score }),
     ...(completedChallenges === undefined ? {} : { completed_challenges: completedChallenges }),
     ...(elapsedSeconds === undefined ? {} : { elapsed_seconds: elapsedSeconds }),
     ...(submittedAt ? { submitted_at: submittedAt } : {}),
+    ...(currentStep === undefined ? {} : { current_step: currentStep }),
+    ...(status ? { status } : {}),
     ...(Array.isArray(record.answers) ? { answers: record.answers } : {}),
   }
 }
@@ -717,7 +945,7 @@ export const authApi = {
       throw new ApiError(response.status, 'El servidor no devolvió un token de acceso válido.')
     }
 
-    if (typeof window !== 'undefined') window.localStorage.setItem(accessTokenStorageKey, accessToken)
+    writeSessionValue(accessTokenStorageKey, accessToken)
 
     let profileBody: unknown
     try {
@@ -746,6 +974,56 @@ async function requestJson<T>(path: string, init?: RequestInit, silentStatuses?:
   return await response.json() as T
 }
 
+export const classApi = {
+  async listClasses(): Promise<ClassRecord[]> {
+    const body = await requestJson<unknown>(apiEndpoints.classes)
+    return getArrayResponse(body).flatMap((entry) => {
+      const schoolClass = normalizeClassRecord(entry)
+      return schoolClass ? [schoolClass] : []
+    })
+  },
+
+  createClass(payload: ClassCreatePayload): Promise<ClassRecord> {
+    return requestJson<ClassRecord>(apiEndpoints.classes, { method: 'POST', body: JSON.stringify(payload) })
+  },
+
+  async getClass(classId: string): Promise<ClassRecord> {
+    const body = await requestJson<unknown>(apiEndpoints.class(classId))
+    const schoolClass = normalizeClassRecord(body)
+    if (!schoolClass) throw new Error('El servidor devolvió una clase no válida.')
+    return schoolClass
+  },
+
+  updateClass(classId: string, payload: ClassUpdatePayload): Promise<ClassRecord> {
+    return requestJson<ClassRecord>(apiEndpoints.class(classId), { method: 'PUT', body: JSON.stringify(payload) })
+  },
+
+  joinClass(payload: ClassJoinPayload): Promise<JoinedClassRecord> {
+    const request = { name: payload.name.trim(), password: payload.password }
+    return requestJson<JoinedClassRecord>(apiEndpoints.joinClass, { method: 'POST', body: JSON.stringify(request) }, [401, 404, 409, 422]).catch((error: unknown) => {
+      if (error instanceof ApiError) {
+        const messages: Record<number, string> = {
+          401: 'El nombre o la contraseña de la clase no son correctos.',
+          404: 'No se ha encontrado una clase con ese nombre.',
+          409: 'No se ha podido completar la inscripción. Comprueba si ya formas parte de esta clase.',
+          422: 'Revisa el nombre de la clase y la contraseña.',
+        }
+        const message = messages[error.status]
+        if (message) throw new ApiError(error.status, message)
+      }
+      throw error
+    })
+  },
+
+  async deleteClass(classId: string): Promise<void> {
+    await requestApi(apiEndpoints.class(classId), { method: 'DELETE' })
+  },
+
+  async leaveClass(classId: string): Promise<void> {
+    await requestApi(apiEndpoints.classMembership(classId), { method: 'DELETE' })
+  },
+}
+
 export const taskApi = {
   getTasks(): Promise<Task[]> {
     return requestJson<unknown>(apiEndpoints.tasks).then((body) => getArrayResponse(body) as Task[])
@@ -772,7 +1050,11 @@ export const taskApi = {
 
   async getTaskSubmissions(taskId: string, currentUserRole: UserRole): Promise<TeacherTaskSubmission[]> {
     if (currentUserRole !== 'teacher') throw new Error('Solo el profesorado puede consultar todas las entregas.')
-    return requestJson<unknown>(apiEndpoints.taskSubmissions(taskId)).then((body) => getArrayResponse(body) as TeacherTaskSubmission[])
+    const body = await requestJson<unknown>(apiEndpoints.taskSubmissions(taskId))
+    return getArrayResponse(body).flatMap((entry) => {
+      const submission = normalizeTeacherTaskSubmission(entry)
+      return submission ? [submission] : []
+    })
   },
 
   async getTaskTracking(taskId: string, filters: { search?: string; status?: 'pending' | 'evaluated' } = {}): Promise<TaskTracking | null> {
@@ -807,6 +1089,10 @@ export const taskApi = {
     return []
   },
 
+  async updateTaskProgress(taskId: string, payload: TaskProgressPayload): Promise<void> {
+    await requestApi(apiEndpoints.taskProgress(taskId), { method: 'POST', body: JSON.stringify(payload) })
+  },
+
   async getMySubmissions(taskId: string): Promise<TaskSubmission[]> {
     const body = await requestJson<unknown>(apiEndpoints.myTaskSubmissions(taskId))
     return getArrayResponse(body).flatMap((entry) => {
@@ -815,8 +1101,11 @@ export const taskApi = {
     })
   },
 
-  gradeSubmission(taskId: string, submissionId: string, payload: TaskGradePayload): Promise<TeacherTaskSubmission> {
-    return requestJson<TeacherTaskSubmission>(apiEndpoints.gradeSubmission(taskId, submissionId), { method: 'PATCH', body: JSON.stringify(payload) })
+  async gradeSubmission(taskId: string, submissionId: string, payload: TaskGradePayload): Promise<TeacherTaskSubmission> {
+    const body = await requestJson<unknown>(apiEndpoints.gradeSubmission(taskId, submissionId), { method: 'PATCH', body: JSON.stringify(payload) })
+    const submission = normalizeTeacherTaskSubmission(getTaskSubmissionResponse(body))
+    if (!submission) throw new Error('El servidor devolvió una entrega no válida.')
+    return submission
   },
 
   startExercise(taskId: string, exerciseId: string): Promise<ExerciseAttempt> {
@@ -890,6 +1179,30 @@ export const classApi = {
 }
 
 export const userApi = {
+  async createStudent(payload: StudentCreatePayload): Promise<void> {
+    try {
+      await requestApi(apiEndpoints.register, {
+        method: 'POST',
+        body: JSON.stringify({
+          email: payload.email.trim(),
+          full_name: payload.full_name.trim(),
+          password: payload.password,
+          role: 'student',
+        }),
+      }, false)
+    } catch (error) {
+      if (error instanceof ApiError) {
+        const messages: Record<number, string> = {
+          409: 'Ya existe una cuenta con ese correo electrónico.',
+          422: 'Revisa el nombre, el correo y la contraseña. La contraseña debe tener entre 8 y 128 caracteres.',
+        }
+        const message = messages[error.status]
+        if (message) throw new ApiError(error.status, message)
+      }
+      throw error
+    }
+  },
+
   async getUsers(): Promise<User[]> {
     const body = await requestJson<unknown>(apiEndpoints.getUsers)
     return getArrayResponse(body).flatMap((entry) => {
@@ -910,5 +1223,17 @@ export const userApi = {
 
   async getStudents(): Promise<User[]> {
     return (await this.getUsers()).filter((user) => user.role === 'student')
+  },
+
+  async getClassStudentDirectory(): Promise<UserDirectoryEntry[]> {
+    const body = await requestJson<unknown>(apiEndpoints.getUsers)
+    return getArrayResponse(body).flatMap((entry) => {
+      const record = asRecord(entry)
+      const email = record ? readString(record, 'email') : null
+      const name = record ? readString(record, 'full_name', 'name') : null
+      if (!email || !name) return []
+      const id = readString(record ?? {}, 'id', 'user_id', 'userId')
+      return [{ ...(id ? { id } : {}), name, email }]
+    })
   },
 }
