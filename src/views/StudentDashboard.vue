@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Code2, Sparkles, X } from 'lucide-vue-next'
-import type { Classroom, ClassStatus, User } from '../services/api'
-import { parseTaskDescription, taskApi, type Task, type TaskSubmission } from '../services/api'
+import type { ClassRecord, Classroom, ClassStatus, User } from '../services/api'
+import { ApiError, classApi, parseTaskDescription, taskApi, type Task, type TaskSubmission } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 
 const props = defineProps<{ user: User }>()
@@ -14,15 +14,25 @@ const emit = defineEmits<{
 
 const selectedTab = ref<ClassStatus>('pending')
 const classes = ref<Classroom[]>([])
+const enrolledClasses = ref<ClassRecord[]>([])
+const selectedSchoolClassId = ref('all')
 const loading = ref(true)
 const loadError = ref('')
 const showProfile = ref(false)
 const showNotifications = ref(false)
 const showHelp = ref(false)
 const showLearningTip = ref(true)
+const showJoinClassModal = ref(false)
+const joinClassName = ref('')
+const joinClassPassword = ref('')
+const classActionError = ref('')
+const joiningClass = ref(false)
+const leavingClass = ref(false)
 const toastMessage = ref('')
 const notificationItems = ref<{ id: string; title: string; detail: string; read: boolean }[]>([])
-const visibleClasses = computed(() => classes.value.filter((classroom) => classroom.status === selectedTab.value))
+const visibleClasses = computed(() => classes.value.filter((classroom) => classroom.status === selectedTab.value && (selectedSchoolClassId.value === 'all' || classroom.classId === selectedSchoolClassId.value)))
+const pendingClassCount = computed(() => classes.value.filter((classroom) => classroom.status === 'pending' && (selectedSchoolClassId.value === 'all' || classroom.classId === selectedSchoolClassId.value)).length)
+const completedClassCount = computed(() => classes.value.filter((classroom) => classroom.status === 'completed' && (selectedSchoolClassId.value === 'all' || classroom.classId === selectedSchoolClassId.value)).length)
 const unreadCount = computed(() => notificationItems.value.filter((item) => !item.read).length)
 let submissionRefreshTimer: number | undefined
 let isRefreshingSubmissions = false
@@ -41,6 +51,14 @@ async function loadClasses() {
   loadError.value = ''
   try {
     const tasks = await taskApi.getTasks()
+    try {
+      enrolledClasses.value = await classApi.listClasses()
+      if (selectedSchoolClassId.value !== 'all' && !enrolledClasses.value.some((schoolClass) => schoolClass.id === selectedSchoolClassId.value)) selectedSchoolClassId.value = 'all'
+    } catch (error) {
+      console.warn('Could not load student class memberships.', error)
+      enrolledClasses.value = []
+      selectedSchoolClassId.value = 'all'
+    }
     const submissionsByTask = props.user.role === 'student' ? await Promise.all(tasks.map(async (task) => {
       try {
         return [task.id, await taskApi.getMySubmissions(task.id)] as const
@@ -71,6 +89,7 @@ function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroo
   const objective = description.course || task.exercises[0]?.learning_objective || 'Programación'
   return {
     id: task.id,
+    classId: task.class_id,
     title: task.title,
     subtitle: description.statement,
     course: objective,
@@ -85,6 +104,75 @@ function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroo
     totalPoints: task.total_points,
     dueAt: task.due_at,
     exercises: task.exercises,
+    ...(description.exercise_metadata ? { exerciseMetadata: description.exercise_metadata } : {}),
+  }
+}
+
+function getClassActionError(error: unknown, action: 'join' | 'leave' = 'join'): string {
+  if (error instanceof ApiError) {
+    if (action === 'join') return error.message
+    if (error.status === 401) return 'Tu sesión ha caducado. Vuelve a iniciar sesión.'
+    if (error.status === 404) return 'No se ha encontrado la clase o ya no estás inscrito.'
+    if (error.status === 409) return 'No se ha podido salir de la clase en este momento.'
+    if (error.status === 422) return 'No se ha podido procesar la solicitud. Inténtalo de nuevo.'
+  }
+  return 'No se pudo completar la operación. Inténtalo de nuevo.'
+}
+
+function parseClassAccessText(value: string): { name: string; password: string } | null {
+  const text = value.replace(/\r\n?/g, '\n').trim()
+  const name = /(?:^|[\n|;])\s*(?:Nombre\s+de\s+la\s+clase|Clase)\s*:\s*([^\n|;]+)/i.exec(text)?.[1]?.trim()
+  const password = /(?:^|[\n|;])\s*(?:Contraseña(?:\s+de\s+la\s+clase)?|Password|Clave)\s*:\s*([^\n|;]+)/i.exec(text)?.[1]?.trim()
+  return name && password ? { name, password } : null
+}
+
+function handleJoinClassPaste(event: ClipboardEvent) {
+  const access = parseClassAccessText(event.clipboardData?.getData('text') ?? '')
+  if (!access) return
+  event.preventDefault()
+  joinClassName.value = access.name
+  joinClassPassword.value = access.password
+  classActionError.value = ''
+}
+
+async function joinEnrolledClass() {
+  classActionError.value = ''
+  const name = joinClassName.value.trim()
+  if (!name || !joinClassPassword.value) {
+    classActionError.value = 'Escribe el nombre de la clase y su contraseña.'
+    return
+  }
+  if (joiningClass.value) return
+  joiningClass.value = true
+  try {
+    const joined = await classApi.joinClass({ name, password: joinClassPassword.value })
+    await loadClasses()
+    selectedSchoolClassId.value = enrolledClasses.value.some((schoolClass) => schoolClass.id === joined.id) ? joined.id : 'all'
+    joinClassName.value = ''
+    joinClassPassword.value = ''
+    showJoinClassModal.value = false
+    showToast(`Te has unido a «${joined.name}».`)
+  } catch (error) {
+    classActionError.value = getClassActionError(error)
+  } finally {
+    joiningClass.value = false
+  }
+}
+
+async function leaveEnrolledClass(schoolClass: ClassRecord) {
+  if (leavingClass.value || !window.confirm(`¿Seguro que quieres salir de la clase «${schoolClass.name}»?`)) return
+  leavingClass.value = true
+  classActionError.value = ''
+  try {
+    await classApi.leaveClass(schoolClass.id)
+    if (selectedSchoolClassId.value === schoolClass.id) selectedSchoolClassId.value = 'all'
+    await loadClasses()
+    showToast(`Has salido de «${schoolClass.name}».`)
+  } catch (error) {
+    classActionError.value = getClassActionError(error, 'leave')
+    showToast(classActionError.value)
+  } finally {
+    leavingClass.value = false
   }
 }
 
@@ -93,7 +181,8 @@ function getLatestSubmission(submissions: TaskSubmission[]): TaskSubmission | un
 }
 
 function getSubmissionGrade(submission: TaskSubmission, totalPoints: number): number | null {
-  if (submission.grade !== null && submission.grade !== undefined) return submission.grade
+  if (submission.grade !== null && submission.grade !== undefined && Number.isFinite(submission.grade)) return submission.grade
+  if (submission.status !== 'graded' && submission.grading_status.toLowerCase() !== 'graded') return null
   const score = submission.score_points
   return score !== null && totalPoints > 0 ? Number((score / totalPoints * 10).toFixed(1)) : null
 }
@@ -186,10 +275,11 @@ function goHome() {
         <div class="streak-card"><span class="streak-icon">✦</span><span><strong>{{ classes.filter((item) => item.status === 'completed').length }} retos</strong><small>entregados</small></span></div>
       </div>
 
-      <div class="student-section-heading"><div><span class="welcome-kicker">TU CAMINO</span><h2>Tus clases</h2></div><div class="class-count"><BookOpen :size="16" /> {{ classes.length }} clases</div></div>
+      <div class="student-section-heading"><div><span class="welcome-kicker">TU CAMINO</span><h2>Tus clases</h2></div><div class="student-heading-actions"><div class="class-count"><BookOpen :size="16" /> {{ enrolledClasses.length }} clases</div><button class="button button-primary" type="button" @click="showJoinClassModal = true; classActionError = ''"><BookOpen :size="15" /> Unirse a una clase</button></div></div>
+      <section class="student-enrollment-card" aria-label="Clases inscritas"><div class="student-enrollment-heading"><div><strong>Mis clases inscritas</strong><small>Filtra los retos por clase o únete a un grupo nuevo.</small></div></div><div class="enrolled-class-filters"><button :class="['enrolled-class-chip', { active: selectedSchoolClassId === 'all' }]" type="button" @click="selectedSchoolClassId = 'all'">Todas las clases</button><div v-for="schoolClass in enrolledClasses" :key="schoolClass.id" class="enrolled-class-item"><button :class="['enrolled-class-chip', { active: selectedSchoolClassId === schoolClass.id }]" type="button" @click="selectedSchoolClassId = schoolClass.id">{{ schoolClass.name }}</button><button class="leave-enrolled-class" type="button" :aria-label="`Salir de la clase ${schoolClass.name}`" :disabled="leavingClass" @click="leaveEnrolledClass(schoolClass)">{{ leavingClass ? 'Saliendo...' : 'Salir de la clase' }}</button></div><span v-if="!enrolledClasses.length" class="enrolled-class-empty">Todavía no estás inscrito en ninguna clase.</span></div><p v-if="classActionError && !showJoinClassModal" class="class-form-error" role="alert">{{ classActionError }}</p></section>
       <div class="tabs student-tabs" role="tablist" aria-label="Clases">
-        <button :class="['tab-button', { active: selectedTab === 'pending' }]" type="button" role="tab" :aria-selected="selectedTab === 'pending'" @click="selectedTab = 'pending'">Clases pendientes <span>{{ classes.filter((item) => item.status === 'pending').length }}</span></button>
-        <button :class="['tab-button', { active: selectedTab === 'completed' }]" type="button" role="tab" :aria-selected="selectedTab === 'completed'" @click="selectedTab = 'completed'">Clases completadas <span>{{ classes.filter((item) => item.status === 'completed').length }}</span></button>
+        <button :class="['tab-button', { active: selectedTab === 'pending' }]" type="button" role="tab" :aria-selected="selectedTab === 'pending'" @click="selectedTab = 'pending'">Clases pendientes <span>{{ pendingClassCount }}</span></button>
+        <button :class="['tab-button', { active: selectedTab === 'completed' }]" type="button" role="tab" :aria-selected="selectedTab === 'completed'" @click="selectedTab = 'completed'">Clases completadas <span>{{ completedClassCount }}</span></button>
       </div>
 
       <p v-if="loadError" class="empty-state" role="alert">{{ loadError }}</p>
@@ -197,7 +287,7 @@ function goHome() {
       <div v-else-if="visibleClasses.length" class="student-class-grid">
         <article v-for="(classroom, index) in visibleClasses" :key="classroom.id" :class="['student-class-card', `class-art-${index + 1}`, { 'is-completed': classroom.status === 'completed' }]">
           <div class="class-card-visual"><div class="visual-shape shape-back"></div><div class="visual-shape shape-front"></div><div class="visual-icon"><Code2 v-if="index === 0" :size="29" /><span v-else-if="classroom.status === 'completed'">✦</span><span v-else>↗</span></div><span class="visual-chip">{{ classroom.category }}</span><span v-if="classroom.status === 'completed'" class="completed-stamp"><Check :size="15" /></span><span v-else class="visual-stars">✦ &nbsp;·&nbsp; ✦</span></div>
-          <div class="class-card-content"><div class="class-card-meta"><span>{{ classroom.course }}</span><span><Clock3 :size="13" /> {{ classroom.duration }}</span></div><h3>{{ classroom.title }}</h3><p>{{ classroom.subtitle }}</p><footer v-if="classroom.status === 'completed'" class="class-card-footer"><div class="completed-progress"><span><span></span></span><small v-if="classroom.grade !== undefined && classroom.grade !== null || classroom.gradingStatus === 'graded'" class="grade-badge">Nota: {{ classroom.grade === undefined || classroom.grade === null ? '—' : formatGrade(classroom.grade) }} / 10</small><small v-else>Pendiente de evaluación</small></div><p v-if="classroom.teacherComment" class="class-grade-comment">«{{ classroom.teacherComment }}»</p></footer><button v-else class="class-card-cta" type="button" @click="emit('openClass', classroom)">Ver el reto <ArrowRight :size="16" /></button></div>
+          <div class="class-card-content"><div class="class-card-meta"><span>{{ classroom.course }}</span><span><Clock3 :size="13" /> {{ classroom.duration }}</span></div><h3>{{ classroom.title }}</h3><p>{{ classroom.subtitle }}</p><footer v-if="classroom.status === 'completed'" class="class-card-footer"><div class="completed-progress"><span><span></span></span><small v-if="classroom.grade !== undefined && classroom.grade !== null || classroom.gradingStatus === 'graded'" :class="['grade-badge', { 'is-failing': classroom.grade !== undefined && classroom.grade !== null && Number(classroom.grade) < 5 }]">Nota: {{ classroom.grade === undefined || classroom.grade === null ? '—' : formatGrade(classroom.grade) }} / 10</small><small v-else>Pendiente de evaluación</small></div><p v-if="classroom.teacherComment" class="class-grade-comment">«{{ classroom.teacherComment }}»</p></footer><button v-else class="class-card-cta" type="button" @click="emit('openClass', classroom)">Ver el reto <ArrowRight :size="16" /></button></div>
         </article>
       </div>
       <div v-else-if="!loadError && !loading" class="empty-state"><span class="empty-icon">✦</span><h3>{{ selectedTab === 'pending' ? 'No tienes retos pendientes' : 'Aún no has entregado ningún reto' }}</h3><p>{{ selectedTab === 'pending' ? 'Cuando tu profesor publique una actividad, aparecerá aquí.' : 'Tus entregas y notas aparecerán aquí.' }}</p></div>
@@ -207,8 +297,17 @@ function goHome() {
 
     <footer class="student-footer"><span>© 2025 Impuls · Aprender haciendo</span><button class="popover-link" type="button" @click="showHelp = true">Centro de ayuda</button><span>Hecho con curiosidad <span class="footer-heart">♥</span></span></footer>
 
+    <div v-if="showJoinClassModal" class="modal-backdrop" role="presentation" @click.self="showJoinClassModal = false"><section class="utility-modal school-class-modal" role="dialog" aria-modal="true" aria-labelledby="join-school-class-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showJoinClassModal = false"><X :size="18" /></button><span class="welcome-kicker">APRENDE EN EQUIPO</span><h2 id="join-school-class-title">Unirse a una clase</h2><p>Pide a tu profesor el nombre exacto de la clase y su contraseña.</p><form class="school-class-form" @submit.prevent="joinEnrolledClass"><label for="join-school-class-name">Nombre de la clase</label><input id="join-school-class-name" v-model="joinClassName" autocomplete="off" required placeholder="Escribe el nombre de la clase" @paste="handleJoinClassPaste" /><label for="join-school-class-password">Contraseña de la clase</label><input id="join-school-class-password" v-model="joinClassPassword" type="password" autocomplete="current-password" required placeholder="Contraseña de acceso" @paste="handleJoinClassPaste" /><p class="form-hint">También puedes pegar aquí las instrucciones que te ha enviado tu profesor.</p><p v-if="classActionError" class="class-form-error" role="alert">{{ classActionError }}</p><div class="utility-actions"><button class="button button-secondary" type="button" @click="showJoinClassModal = false">Cancelar</button><button class="button button-primary" type="submit" :disabled="joiningClass">{{ joiningClass ? 'Uniéndote...' : 'Unirme' }}</button></div></form></section></div>
     <ProfileModal v-if="showProfile" :user="user" @close="showProfile = false" @logout="emit('logout')" @update-name="emit('updateName', $event)" />
     <div v-if="showHelp" class="modal-backdrop" role="presentation" @click.self="showHelp = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="student-help-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showHelp = false"><X :size="18" /></button><span class="welcome-kicker">ESTAMOS CONTIGO</span><h2 id="student-help-title">Centro de Ayuda</h2><p>Elige una clase pendiente y explora el reto a tu ritmo.</p><ul class="utility-list"><li>Usa las pistas de Aina para pensar paso a paso, sin recibir la solución directamente.</li><li>Si te atascas, cuéntale qué has probado para recibir una orientación útil.</li><li>Tus entregas y notas se consultan desde el servidor.</li></ul><div class="utility-actions"><button class="button button-primary" type="button" @click="showHelp = false">¡Entendido!</button></div></section></div>
     <div v-if="toastMessage" class="toast-message" role="status">{{ toastMessage }}</div>
   </main>
 </template>
+
+<style scoped>
+.grade-badge.is-failing {
+  color: #991b1b;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+</style>

@@ -2,17 +2,23 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Bell, Check, CircleHelp, Clock3, GripVertical, Lightbulb, Medal, RotateCcw, Send, Sparkles, X } from 'lucide-vue-next'
 import type { AiTutorRequest, ChatMessage, Classroom, TaskProgressEntry, TaskSubmission, TaskSubmissionAnswer, User } from '../services/api'
-import { askAiTutor, createProgramRepresentation, parseTaskDescription, taskApi, userApi } from '../services/api'
+import { askAiTutor, parseTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 import ScratchScriptBlock from '../components/ScratchScriptBlock.vue'
 import {
   findLastOpenControl,
   flattenBlocks,
+  flattenBlockTokens,
+  createScratchBlockNode,
+  createScratchBlockRepresentation,
   getChildrenAtPath,
+  getScratchBlockShape,
   insertBlockAtPath,
   moveBlockAtPath,
   removeBlockAtPath,
   reorderBlockAtPath,
+  parseScratchBlockAnswer,
+  scratchBlockPalette,
   type ScratchBlockNode,
   type ScratchBlockShape,
 } from '../utils/scratchBlocks'
@@ -95,14 +101,33 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
   },
 ]
 
-const challenges = computed(() => challengeDefinitions.map((definition, index) => {
+const challenges = computed(() => Array.from({ length: props.classroom.exercises?.length || challengeDefinitions.length }, (_, index) => {
+  const definition = challengeDefinitions[index] ?? {
+    title: `Pregunta ${index + 1}`,
+    prompt: 'Resuelve el problema utilizando los bloques disponibles.',
+    objective: 'Construye la secuencia de bloques que cumple las instrucciones.',
+    hint: 'Lee las instrucciones y piensa qué bloque debe ejecutarse primero.',
+    blocks: scratchBlockPalette.map(({ id, label, hint, color }) => ({ id, label, hint, color })),
+    answer: [],
+  }
   const exercise = props.classroom.exercises?.[index]
-  const referenceAnswer = exercise?.reference_representation?.nodes.map((node) => node.type).filter(Boolean)
-  const answer = referenceAnswer?.length ? referenceAnswer : definition.answer
-  const blocks = [...definition.blocks]
+  const savedSolution = exercise?.reference_representation ?? props.classroom.exerciseMetadata?.[index]?.expected_blocks
+  const expectedTree = savedSolution ? parseScratchBlockAnswer(savedSolution) : []
+  const answer = savedSolution ? flattenBlockTokens(expectedTree) : definition.answer
+  const configuredBlocks = props.classroom.exerciseMetadata?.[index]?.available_blocks
+  const availableIds = configuredBlocks?.length ? configuredBlocks : definition.blocks.map((block) => block.id)
+  const blocks = availableIds.flatMap((blockId) => {
+    const paletteBlock = scratchBlockPalette.find((block) => block.id === blockId)
+    if (paletteBlock) return [{ id: paletteBlock.id, label: paletteBlock.label, hint: paletteBlock.hint, color: paletteBlock.color }]
+    const legacyBlock = definition.blocks.find((block) => block.id === blockId)
+    return legacyBlock ? [legacyBlock] : [{ id: blockId, label: blockId.replace(/[_-]+/g, ' '), hint: 'Bloque de este reto', color: 'slate' }]
+  })
   for (const blockId of answer) {
     if (!blocks.some((block) => block.id === blockId)) {
-      blocks.push({ id: blockId, label: blockId.replace(/[_-]+/g, ' '), hint: 'Bloque de este reto', color: 'slate' })
+      const paletteBlock = scratchBlockPalette.find((block) => block.id === blockId)
+      blocks.push(paletteBlock
+        ? { id: paletteBlock.id, label: paletteBlock.label, hint: paletteBlock.hint, color: paletteBlock.color }
+        : { id: blockId, label: blockId.replace(/[_-]+/g, ' '), hint: 'Bloque de este reto', color: 'slate' })
     }
   }
   return {
@@ -118,6 +143,7 @@ const challenges = computed(() => challengeDefinitions.map((definition, index) =
 const challengeIndex = ref(0)
 const solution = ref<ScratchBlockNode[]>([])
 const solvedCount = ref(0)
+const skippedExerciseIds = ref(new Set<string>())
 const elapsedSeconds = ref(0)
 const usersById = ref<Map<string, User>>(new Map())
 const taskSubmissions = ref<TaskProgressEntry[]>([])
@@ -144,7 +170,11 @@ const chatMessages = ref<HTMLElement | null>(null)
 let timer: number | undefined
 let leaderboardRefreshTimer: number | undefined
 let completionGradeRefreshTimer: number | undefined
+let progressRefreshTimer: number | undefined
 let isRefreshingCompletionGrade = false
+let isSavingProgress = false
+let hasPendingProgressSave = false
+let blockInstanceId = 0
 
 function mapOwnSubmission(submission: TaskSubmission): TaskProgressEntry {
   return {
@@ -152,13 +182,15 @@ function mapOwnSubmission(submission: TaskSubmission): TaskProgressEntry {
     student_name: props.user.name,
     student_email: props.user.email,
     ...(submission.score_points === null ? {} : { points: submission.score_points }),
-    completed_challenges: submission.answers.length,
+    completed_challenges: submission.answers.filter((answer) => answer.representation.nodes.length > 0).length,
     submitted_at: submission.submitted_at,
     answers: submission.answers,
   }
 }
 
 const challenge = computed(() => challenges.value[challengeIndex.value]!)
+const challengeCount = computed(() => challenges.value.length)
+const challengeNumber = computed(() => Math.min(challengeIndex.value + 1, challengeCount.value))
 const taskStatement = computed(() => parseTaskDescription(props.classroom.subtitle).statement || 'Sigue las instrucciones que ha preparado tu profesor.')
 const totalPoints = computed(() => savedSubmission.value?.score_points ?? 0)
 const finalGrade = computed(() => {
@@ -172,9 +204,11 @@ const gradeLabel = computed(() => finalGrade.value === null ? 'Pendiente de eval
 const teacherComment = computed(() => savedSubmission.value?.comment ?? savedSubmission.value?.feedback ?? null)
 const timerLabel = computed(() => formatTime(elapsedSeconds.value))
 const currentProgress = computed(() => Math.min(solvedCount.value, challenges.value.length))
+const skippedCount = computed(() => skippedExerciseIds.value.size)
 const unreadCount = 0
 const solutionBlocks = computed(() => flattenBlocks(solution.value))
 const solutionCount = computed(() => solutionBlocks.value.length)
+const progressPercentage = computed(() => challengeCount.value ? currentProgress.value / challengeCount.value * 100 : 0)
 const leaderboard = computed<TaskLeaderboardEntry[]>(() => buildTaskLeaderboard(
   [...usersById.value.values()],
   taskSubmissions.value,
@@ -189,8 +223,9 @@ onMounted(() => {
     if (!isLocked.value) elapsedSeconds.value += 1
   }, 1000)
   if (props.user.role === 'student') {
-    void loadLeaderboard()
+    void loadLeaderboard().then(() => persistTaskProgress())
     leaderboardRefreshTimer = window.setInterval(() => { void refreshTaskSubmissions() }, 15000)
+    progressRefreshTimer = window.setInterval(() => { void persistTaskProgress() }, 10000)
   }
 })
 
@@ -238,6 +273,31 @@ async function refreshTaskSubmissions() {
   if (ownSubmissionsResult.status === 'rejected') console.warn('Could not refresh the current student submissions.', ownSubmissionsResult.reason)
 }
 
+async function persistTaskProgress() {
+  if (props.user.role !== 'student' || isLocked.value) return
+  if (isSavingProgress) {
+    hasPendingProgressSave = true
+    return
+  }
+
+  isSavingProgress = true
+  do {
+    hasPendingProgressSave = false
+    const ownProgress = taskSubmissions.value.find((entry) => entry.student_id === props.user.id)
+    try {
+      await taskApi.updateTaskProgress(props.classroom.id, {
+        current_step: completedAnswers.value.length,
+        points: ownProgress?.points ?? ownProgress?.score ?? savedSubmission.value?.score_points ?? 0,
+        elapsed_seconds: elapsedSeconds.value,
+        status: skippedExerciseIds.value.size > 0 ? 'failed' : 'active',
+      })
+    } catch (error) {
+      console.warn('Could not save the current student progress.', error)
+    }
+  } while (hasPendingProgressSave)
+  isSavingProgress = false
+}
+
 async function refreshCompletionSubmission() {
   const currentSubmission = savedSubmission.value
   if (props.user.role !== 'student' || !showCompletion.value || !currentSubmission || isRefreshingCompletionGrade) return
@@ -273,6 +333,7 @@ onUnmounted(() => {
   if (timer !== undefined) window.clearInterval(timer)
   if (leaderboardRefreshTimer !== undefined) window.clearInterval(leaderboardRefreshTimer)
   if (completionGradeRefreshTimer !== undefined) window.clearInterval(completionGradeRefreshTimer)
+  if (progressRefreshTimer !== undefined) window.clearInterval(progressRefreshTimer)
 })
 
 function formatTime(seconds: number): string {
@@ -285,17 +346,7 @@ function formatSubmissionDate(value: string): string {
 }
 
 function getBlockShape(blockId: string): ScratchBlockShape {
-  if (blockId === 'start') return 'hat'
-  if (['repeat', 'obstacle', 'dry'].includes(blockId)) return 'control'
-  if (['move', 'turn'].includes(blockId)) return 'motion'
-  if (['point', 'add', 'set', 'show'].includes(blockId)) return 'coral'
-  if (blockId === 'wait') return 'amber'
-  if (blockId === 'check') return 'sensing'
-  return 'action'
-}
-
-function isBlockUsed(blockId: string): boolean {
-  return solutionBlocks.value.some((block) => block.id === blockId)
+  return getScratchBlockShape(blockId)
 }
 
 function startPaletteDrag(event: DragEvent, blockId: string) {
@@ -334,10 +385,11 @@ function dropBlock(event: DragEvent, targetParentPath: number[] = [], targetInde
   const item = readDragItem(event)
   if (!item || isLocked.value) return
   if (item.kind === 'palette') {
-    if (isBlockUsed(item.blockId)) return
     const block = challenge.value.blocks.find((candidate) => candidate.id === item.blockId)
     if (!block) return
-    const next = insertBlockAtPath(solution.value, targetParentPath, targetIndex, { ...block, shape: getBlockShape(block.id), children: [] })
+    blockInstanceId += 1
+    const newBlock = createScratchBlockNode(item.blockId, `student-block-${blockInstanceId}`)
+    const next = insertBlockAtPath(solution.value, targetParentPath, targetIndex, newBlock)
     if (!next) return
     solution.value = next
   } else {
@@ -350,13 +402,14 @@ function dropBlock(event: DragEvent, targetParentPath: number[] = [], targetInde
 }
 
 function addBlock(blockId: string) {
-  if (isLocked.value || isBlockUsed(blockId)) return
+  if (isLocked.value) return
   const block = challenge.value.blocks.find((candidate) => candidate.id === blockId)
   if (!block) return
   const destinationPath = findLastOpenControl(solution.value) ?? []
   const destination = getChildrenAtPath(solution.value, destinationPath)
   if (!destination) return
-  const next = insertBlockAtPath(solution.value, destinationPath, destination.length, { ...block, shape: getBlockShape(block.id), children: [] })
+  blockInstanceId += 1
+  const next = insertBlockAtPath(solution.value, destinationPath, destination.length, createScratchBlockNode(blockId, `student-block-${blockInstanceId}`))
   if (!next) return
   solution.value = next
   feedback.value = ''
@@ -418,15 +471,12 @@ function formatScratchBlockTree(blocks: ScratchBlockNode[], depth = 0): string {
   }).join('\n')
 }
 
-function flattenBlockIds(blocks: ScratchBlockNode[]): string[] {
-  return blocks.flatMap((block) => [block.id, ...flattenBlockIds(block.children)])
-}
-
 function createAiTutorRequest(): AiTutorRequest {
   return {
     taskTitle: props.classroom.title,
     taskStatement: taskStatement.value,
-    challengeNumber: Math.min(challengeIndex.value + 1, 4),
+    challengeNumber: challengeNumber.value,
+    challengeCount: challengeCount.value,
     exerciseTitle: challenge.value.title,
     exerciseStatement: challenge.value.prompt,
     exerciseObjective: challenge.value.objective,
@@ -473,7 +523,7 @@ async function checkSolution() {
     checking.value = false
     return
   }
-  const assembledIds = flattenBlockIds(solution.value)
+  const assembledIds = flattenBlockTokens(solution.value)
   const isCorrect = assembledIds.length === challenge.value.answer.length
     && assembledIds.every((blockId, index) => blockId === challenge.value.answer[index])
 
@@ -492,12 +542,13 @@ async function checkSolution() {
   solvedCount.value += 1
   completedAnswers.value.push({
     exercise_id: exerciseId,
-    representation: createProgramRepresentation(assembledIds),
+    representation: createScratchBlockRepresentation(solution.value),
   })
   feedbackType.value = 'success'
   feedback.value = `¡Reto ${challengeIndex.value + 1} completado!`
   solution.value = []
-  if (solvedCount.value === challenges.value.length) {
+  void persistTaskProgress()
+  if (completedAnswers.value.length === challenges.value.length) {
     isLocked.value = true
     showCompletion.value = true
     await scrollToLatest()
@@ -513,6 +564,37 @@ async function checkSolution() {
   }
 }
 
+async function skipExercise() {
+  if (checking.value || isAiTyping.value || isLocked.value) return
+  const exerciseId = props.classroom.exercises?.[challengeIndex.value]?.id
+  if (!exerciseId) {
+    feedbackType.value = 'error'
+    feedback.value = 'Este reto no tiene un ejercicio asociado en el servidor. Pide a tu profesor que lo configure.'
+    return
+  }
+
+  checking.value = true
+  completedAnswers.value.push({
+    exercise_id: exerciseId,
+    representation: createScratchBlockRepresentation([]),
+  })
+  skippedExerciseIds.value = new Set([...skippedExerciseIds.value, exerciseId])
+  feedbackType.value = 'error'
+  feedback.value = 'Pregunta saltada. Se guardará como no resuelta y no contará como reto superado.'
+  solution.value = []
+
+  const isFinalExercise = completedAnswers.value.length === challenges.value.length
+  if (!isFinalExercise) challengeIndex.value += 1
+  await persistTaskProgress()
+
+  if (isFinalExercise) {
+    isLocked.value = true
+    showCompletion.value = true
+    await scrollToLatest()
+  }
+  checking.value = false
+}
+
 async function finalizeCompletion() {
   if (!showCompletion.value) return
   if (savedSubmission.value) {
@@ -521,8 +603,8 @@ async function finalizeCompletion() {
     return
   }
   if (submitting.value) return
-  if (completedAnswers.value.length !== 4 || (props.classroom.exercises?.length ?? 0) < 4) {
-    submissionError.value = 'No se han encontrado los cuatro ejercicios necesarios para guardar la entrega.'
+  if (completedAnswers.value.length !== challenges.value.length || (props.classroom.exercises?.length ?? 0) !== challenges.value.length) {
+    submissionError.value = `No se han encontrado las ${challenges.value.length} preguntas necesarias para guardar la entrega.`
     return
   }
   submitting.value = true
@@ -545,7 +627,7 @@ async function finalizeCompletion() {
   <main class="chat-page challenge-page">
     <header class="challenge-topbar">
       <button class="challenge-exit" type="button" @click="emit('exit')">Salir</button>
-      <div class="challenge-top-title"><span class="topbar-class-name">{{ classroom.title }}</span><span>Reto {{ Math.min(challengeIndex + 1, 4) }} de 4 · {{ classroom.course }}</span></div>
+      <div class="challenge-top-title"><span class="topbar-class-name">{{ classroom.title }}</span><span>Reto {{ challengeNumber }} de {{ challengeCount }} · {{ classroom.course }}</span></div>
       <div class="challenge-top-actions">
         <span class="timer-pill"><span class="timer-dot"></span><Clock3 :size="15" /> {{ timerLabel }}</span>
         <button class="icon-button" type="button" aria-label="Centro de ayuda" title="Centro de ayuda" @click="showHelp = true"><CircleHelp :size="17" /></button>
@@ -561,23 +643,23 @@ async function finalizeCompletion() {
         <ol class="leaderboard-list">
           <li v-for="(entry, index) in leaderboard" :key="entry.id" :class="['leaderboard-entry', { 'is-current-student': entry.isCurrent }]">
             <span class="leaderboard-rank">{{ String(index + 1).padStart(2, '0') }}</span><span class="leaderboard-avatar">{{ entry.initials }}</span>
-            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/4 retos</span><span>{{ entry.points }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${entry.completedChallenges * 25}%` }"></span></div></div>
-            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.completedChallenges >= 4 ? 'Completado' : 'En curso' }}</span>
+            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/{{ challengeCount }} retos</span><span>{{ entry.points }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${Math.min(100, entry.completedChallenges / challengeCount * 100)}%` }"></span></div></div>
+            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.completedChallenges >= challengeCount ? 'Completado' : 'En curso' }}</span>
           </li>
         </ol>
         <p v-if="!leaderboard.length" class="leaderboard-empty">Aún no hay alumnos con entregas en este reto.</p>
-        <div class="leaderboard-self-card"><Sparkles :size="17" /><span><strong>Tu posición mejora con cada reto</strong><small>Completa los 4 para aparecer en lo más alto.</small></span></div>
+        <div class="leaderboard-self-card"><Sparkles :size="17" /><span><strong>Tu posición mejora con cada reto</strong><small>Completa los {{ challengeCount }} para aparecer en lo más alto.</small></span></div>
       </aside>
 
       <section class="block-workspace" aria-label="Reto de bloques">
-        <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ Math.min(challengeIndex + 1, 4) }} DE 4</span><h1>{{ challenge.title }}</h1></div><span class="points-chip"><Sparkles :size="15" /> {{ savedSubmission?.score_points ?? '—' }} pts</span></div>
-        <div class="exercise-progress"><span :style="{ width: `${currentProgress * 25}%` }"></span></div>
+        <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ challengeNumber }} DE {{ challengeCount }}</span><h1>{{ challenge.title }}</h1></div><span class="points-chip"><Sparkles :size="15" /> {{ savedSubmission?.score_points ?? '—' }} pts</span></div>
+        <div class="exercise-progress"><span :style="{ width: `${progressPercentage}%` }"></span></div>
         <aside class="task-statement-card"><span>ENUNCIADO GENERAL DEL RETO</span><p>{{ taskStatement }}</p></aside>
         <p class="exercise-prompt">{{ challenge.prompt }}</p>
         <div class="objective-note"><Lightbulb :size="17" /><span><strong>Objetivo:</strong> {{ challenge.objective }}</span></div>
 
-        <section class="block-section"><div class="block-section-heading"><div><h2>Bloques disponibles</h2><p>Haz clic para añadir o arrastra cada bloque a tu secuencia.</p></div><span>{{ challenge.blocks.length - solutionCount }} disponibles</span></div>
-          <div class="block-palette"><button v-for="block in challenge.blocks" :key="block.id" :class="['logic-block', `scratch-${getBlockShape(block.id)}`, { 'block-used': isBlockUsed(block.id) }]" type="button" :disabled="isBlockUsed(block.id) || isLocked" :draggable="!isBlockUsed(block.id) && !isLocked" @click="addBlock(block.id)" @dragstart="startPaletteDrag($event, block.id)" @dragend="finishDrag"><span class="palette-block-heading"><GripVertical :size="17" /><strong>{{ block.label }}</strong></span><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-slot">Arrastra bloques aquí dentro</span><small>{{ block.hint }}</small><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-foot"></span></button></div>
+        <section class="block-section"><div class="block-section-heading"><div><h2>Bloques disponibles</h2><p>Haz clic para añadir o arrastra cada bloque a tu secuencia.</p></div><span>{{ challenge.blocks.length }} bloques</span></div>
+          <div class="block-palette"><button v-for="block in challenge.blocks" :key="block.id" :class="['logic-block', `scratch-${getBlockShape(block.id)}`]" type="button" :disabled="isLocked" :draggable="!isLocked" @click="addBlock(block.id)" @dragstart="startPaletteDrag($event, block.id)" @dragend="finishDrag"><span class="palette-block-heading"><GripVertical :size="17" /><strong>{{ block.label }}</strong></span><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-slot">Arrastra bloques aquí dentro</span><small>{{ block.hint }}</small><span v-if="getBlockShape(block.id) === 'control'" class="palette-control-foot"></span></button></div>
         </section>
 
         <section class="sequence-section"><div class="block-section-heading"><div><h2>Tu secuencia de bloques</h2><p>Encaja los bloques de arriba abajo; arrastra para reordenar o anidar.</p></div><span>{{ solutionCount }} bloques</span></div>
@@ -588,7 +670,7 @@ async function finalizeCompletion() {
         </section>
 
         <div v-if="feedback" :class="['exercise-feedback', `feedback-${feedbackType}`]" role="status"><Check v-if="feedbackType === 'success'" :size="18" /><CircleHelp v-else :size="18" />{{ feedback }}</div>
-        <div class="exercise-actions"><button class="reset-blocks-button" type="button" :disabled="!solutionCount || isLocked" @click="resetBlocks"><RotateCcw :size="16" /> Reiniciar bloques</button><button class="check-solution-button" type="button" :disabled="checking || isAiTyping || isLocked" @click="checkSolution">{{ checking ? 'Comprobando...' : 'Comprobar solución' }} <Check :size="17" /></button></div>
+        <div class="exercise-actions"><button class="reset-blocks-button" type="button" :disabled="!solutionCount || isLocked" @click="resetBlocks"><RotateCcw :size="16" /> Reiniciar bloques</button><button class="skip-exercise-button" type="button" :disabled="checking || isAiTyping || isLocked" @click="skipExercise">Saltar pregunta</button><button class="check-solution-button" type="button" :disabled="checking || isAiTyping || isLocked" @click="checkSolution">{{ checking ? 'Comprobando...' : 'Comprobar solución' }} <Check :size="17" /></button></div>
         <button class="hint-link" type="button" :disabled="isAiTyping || isLocked" @click="showHint = !showHint; showHint && sendMessage('Dame una pista sobre este reto, sin decirme la solución.')"><Lightbulb :size="16" /> {{ showHint ? 'Pista enviada a Aina' : 'Pedir una pista a Aina' }}</button>
       </section>
 
@@ -602,7 +684,7 @@ async function finalizeCompletion() {
 
     <ProfileModal v-if="showProfile" :user="user" @close="showProfile = false" @logout="emit('logout')" @update-name="emit('updateName', $event)" />
     <div v-if="showHelp" class="modal-backdrop" role="presentation" @click.self="showHelp = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="chat-help-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showHelp = false"><X :size="18" /></button><span class="welcome-kicker">AYUDA PARA AVANZAR</span><h2 id="chat-help-title">Tu espacio de retos</h2><p>Construye una solución visual y revisa cómo colaboran los bloques, paso a paso.</p><ul class="utility-list"><li>Pulsa un bloque para añadirlo o arrástralo para colocarlo en el lugar adecuado.</li><li>Pulsa un bloque de tu secuencia para quitarlo y vuelve a ordenar cuando quieras.</li><li>Aina te dará preguntas y pistas para que descubras la lógica sin resolver el reto por ti.</li></ul><div class="utility-actions"><button class="button button-primary" type="button" @click="showHelp = false">Volver al reto</button></div></section></div>
-    <div v-if="showCompletion" class="modal-backdrop completion-backdrop" role="presentation"><section class="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div class="completion-confetti"><Sparkles :size="25" /></div><span class="welcome-kicker">¡LO HAS CONSEGUIDO!</span><h2 id="completion-title">¡Has completado todos los retos!</h2><p>{{ finalGrade === null ? 'Tu nota aparece cuando el servidor haya evaluado la entrega.' : 'Tu profesor ya ha evaluado la entrega.' }}</p><p v-if="teacherComment" class="completion-teacher-feedback">Comentario de tu profesor: «{{ teacherComment }}»</p><div class="final-grade"><strong>{{ finalGrade === null ? '—' : finalGrade.toFixed(1) }}</strong><span>/ 10</span><small>{{ savedSubmission ? gradeLabel : 'Entrega sin guardar' }}</small></div><div class="completion-stats"><div><strong>{{ savedSubmission?.score_points ?? '—' }}</strong><span>puntos guardados</span></div><div><strong>{{ timerLabel }}</strong><span>tiempo en el reto</span></div><div><strong>{{ solvedCount }}/4</strong><span>retos superados</span></div></div><ol class="completion-steps"><li v-for="(item, index) in challenges" :key="item.title"><span><Check :size="15" /></span><strong>Reto {{ index + 1 }}</strong><small>{{ item.title }}</small></li></ol><p v-if="submissionError" class="exercise-feedback feedback-error" role="alert">{{ submissionError }}</p><button class="button button-primary completion-finish" type="button" :disabled="submitting" @click="finalizeCompletion">{{ submitting ? 'Guardando entrega...' : savedSubmission ? 'Finalizar y ver mis clases' : 'Guardar entrega y consultar nota' }}</button></section></div>
+    <div v-if="showCompletion" class="modal-backdrop completion-backdrop" role="presentation"><section class="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div class="completion-confetti"><Sparkles :size="25" /></div><span class="welcome-kicker">¡LO HAS CONSEGUIDO!</span><h2 id="completion-title">{{ skippedCount ? 'Has llegado al final de las preguntas' : '¡Has completado todos los retos!' }}</h2><p>{{ skippedCount ? `${skippedCount} pregunta${skippedCount === 1 ? '' : 's'} queda${skippedCount === 1 ? '' : 'n'} sin resolver y se enviará${skippedCount === 1 ? '' : 'n'} como incorrecta${skippedCount === 1 ? '' : 's'}.` : finalGrade === null ? 'Tu nota aparece cuando el servidor haya evaluado la entrega.' : 'Tu profesor ya ha evaluado la entrega.' }}</p><p v-if="teacherComment" class="completion-teacher-feedback">Comentario de tu profesor: «{{ teacherComment }}»</p><div class="final-grade"><strong>{{ finalGrade === null ? '—' : finalGrade.toFixed(1) }}</strong><span>/ 10</span><small>{{ savedSubmission ? gradeLabel : 'Entrega sin guardar' }}</small></div><div class="completion-stats"><div><strong>{{ savedSubmission?.score_points ?? '—' }}</strong><span>puntos guardados</span></div><div><strong>{{ timerLabel }}</strong><span>tiempo en el reto</span></div><div><strong>{{ solvedCount }}/4</strong><span>retos superados</span></div></div><ol class="completion-steps"><li v-for="(item, index) in challenges" :key="item.title" :class="{ 'completion-step-skipped': skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '') }"><span><X v-if="skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '')" :size="15" /><Check v-else :size="15" /></span><strong>Reto {{ index + 1 }} · {{ skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '') ? 'Sin resolver' : 'Superado' }}</strong><small>{{ item.title }}</small></li></ol><p v-if="submissionError" class="exercise-feedback feedback-error" role="alert">{{ submissionError }}</p><button class="button button-primary completion-finish" type="button" :disabled="submitting" @click="finalizeCompletion">{{ submitting ? 'Guardando entrega...' : savedSubmission ? 'Finalizar y ver mis clases' : 'Guardar entrega y consultar nota' }}</button></section></div>
   </main>
 </template>
 
@@ -777,9 +859,12 @@ async function finalizeCompletion() {
 .exercise-feedback { display: flex; align-items: flex-start; gap: 8px; margin-top: 13px; padding: 10px 12px; border: 1px solid; border-radius: 10px; font-size: 10px; line-height: 1.5; }
 .feedback-success { border-color: #a7f3d0; color: #047857; background: #ecfdf5; }
 .feedback-error { border-color: #fecaca; color: #b91c1c; background: #fef2f2; }
-.exercise-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 17px; }
+.exercise-actions { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, .8fr) minmax(0, 1.3fr); gap: 10px; margin-top: 17px; }
 .reset-blocks-button, .check-solution-button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; gap: 8px; padding: 0 13px; border: 1px solid; border-radius: 10px; font-size: 10px; font-weight: 700; cursor: pointer; transition: background .16s ease, transform .16s ease; }
 .reset-blocks-button { border-color: var(--chat-line); color: #475569; background: #fff; }
+.skip-exercise-button { display: inline-flex; min-height: 40px; align-items: center; justify-content: center; padding: 0 10px; border: 1px solid #fed7aa; border-radius: 10px; color: #9a3412; background: #fff7ed; font-size: 10px; font-weight: 700; cursor: pointer; }
+.skip-exercise-button:hover:not(:disabled) { border-color: #fdba74; background: #ffedd5; }
+.skip-exercise-button:disabled { opacity: .5; cursor: not-allowed; }
 .reset-blocks-button:hover:not(:disabled) { background: #f8fafc; transform: translateY(-1px); }
 .check-solution-button { border-color: var(--chat-indigo); color: #fff; background: var(--chat-indigo); box-shadow: 0 5px 12px #6366f133; }
 .check-solution-button:hover:not(:disabled) { border-color: var(--chat-indigo-dark); background: var(--chat-indigo-dark); transform: translateY(-1px); }
@@ -860,6 +945,8 @@ async function finalizeCompletion() {
 .completion-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin: 15px 0; padding: 0; list-style: none; text-align: left; }
 .completion-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; column-gap: 7px; padding: 8px; border-radius: 9px; background: #f8fafc; }
 .completion-steps li > span { display: grid; width: 22px; height: 22px; grid-row: span 2; place-items: center; border-radius: 50%; color: #059669; background: #d1fae5; }
+.completion-steps li.completion-step-skipped > span { color: #b45309; background: #fef3c7; }
+.completion-steps li.completion-step-skipped { background: #fffbeb; }
 .completion-steps strong { color: #475569; font-size: 9px; }
 .completion-steps small { overflow: hidden; color: #94a3b8; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .completion-finish { width: 100%; }
@@ -894,8 +981,9 @@ async function finalizeCompletion() {
   .exercise-heading h1 { font-size: 20px; }
   .points-chip { padding: 6px 8px; font-size: 9px; }
   .logic-block { min-width: 0; max-width: none; flex: 1 1 138px; }
-  .exercise-actions { align-items: stretch; }
-  .reset-blocks-button, .check-solution-button { padding: 0 9px; font-size: 9px; }
+  .exercise-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 8px; }
+  .check-solution-button { grid-column: 1 / -1; }
+  .reset-blocks-button, .skip-exercise-button, .check-solution-button { padding: 0 9px; font-size: 9px; }
   .modal-backdrop { padding: 14px; }
   .utility-modal, .completion-modal { padding: 25px 19px; }
   .completion-steps { grid-template-columns: minmax(0, 1fr); }
@@ -979,7 +1067,6 @@ async function finalizeCompletion() {
 .palette-control-slot { display: grid; min-height: 42px; place-items: center; margin: 0 7px 0 0; padding: 7px; border-left: 10px solid #FF8C1A; border-radius: 0 8px 0 0; color: #a45b11; background: #fff5e8; font-size: 12px; font-weight: 650; text-align: center; text-shadow: none; }
 .palette-control-foot { height: 15px; margin-right: 7px; border-left: 10px solid #FF8C1A; border-bottom: 7px solid #FF8C1A; border-radius: 0 0 0 7px; }
 .logic-block > small { padding: 4px 11px 9px; font-size: 12px; opacity: .9; }
-.logic-block.block-used { opacity: .4; }
 .solution-dropzone {
   display: flex;
   min-height: 220px;

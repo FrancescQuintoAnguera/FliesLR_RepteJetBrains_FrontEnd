@@ -457,9 +457,13 @@ a { color: inherit; text-decoration: none; }
 .conversation-bot-avatar, .conversation-teacher-avatar { display: grid; width: 21px; height: 21px; flex: 0 0 auto; place-items: center; color: #7567d5; background: #efedff; border-radius: 7px; }
 .conversation-teacher-avatar { color: #9c554e; background: #ffebe8; font-size: 6px; font-weight: 750; }
 .conversation-message-body { display: flex; max-width: 87%; flex-direction: column; align-items: flex-start; gap: 3px; }
+.conversation-message-body.submission-answer-body { width: 100%; max-width: 100%; align-items: stretch; }
+.teacher-answer-stack { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 0; }
+.teacher-answer-stack .scratch-script-entry { width: min(100%, 300px); }
 .conversation-author { color: #7f7d90; font-size: 6px; font-weight: 680; }
 .conversation-bubble { padding: 7px 9px; color: #555468; background: #f4f3f9; border-radius: 3px 9px 9px 9px; font-size: 8px; line-height: 1.55; }
 .conversation-message-body > small { color: #aaa8b4; font-size: 6px; }
+.conversation-student .conversation-message-body > small { display: none; }
 .conversation-student { justify-content: flex-end; }
 .conversation-student .conversation-message-body { align-items: flex-end; }
 .conversation-student .conversation-bubble { color: #fff; background: #8174df; border-radius: 9px 3px 9px 9px; }
@@ -475,8 +479,17 @@ a { color: inherit; text-decoration: none; }
 .intervention-composer-heading > button { padding: 3px 0; color: #a17d77; background: transparent; border: 0; font-size: 6px; cursor: pointer; }
 .intervention-note .live-mini-dot { width: 5px; height: 5px; background: #e39889; }
 .intervention-composer form { display: flex; height: 34px; gap: 6px; }
-.intervention-composer input { width: 100%; min-width: 0; padding: 0 9px; color: #585568; border: 1px solid #ede5e4; border-radius: 7px; outline: 0; font-size: 8px; }
+.intervention-composer .manual-grade-form { display: grid; height: auto; grid-template-columns: minmax(100px, 118px) minmax(0, 1fr) auto; grid-template-areas: "grade comment button" "error error error"; align-items: end; gap: 7px 9px; }
+.manual-grade-field, .manual-comment-field { display: flex; min-width: 0; flex-direction: column; gap: 5px; color: #a17d77; font-size: 7px; font-weight: 750; letter-spacing: .45px; }
+.manual-grade-field { grid-area: grade; }
+.manual-comment-field { grid-area: comment; }
+.manual-grade-field input, .manual-comment-field textarea { width: 100%; min-width: 0; min-height: 40px; padding: 8px 10px; color: #585568; background: #fff; border: 1px solid #ede5e4; border-radius: 7px; outline: 0; font: inherit; font-size: 12px; letter-spacing: 0; }
+.manual-grade-field input { padding: 0 8px; font-variant-numeric: tabular-nums; }
+.manual-comment-field textarea { resize: vertical; line-height: 1.4; }
+.manual-grade-field input:focus, .manual-comment-field textarea:focus { border-color: #d7a29a; box-shadow: 0 0 0 3px #da887a1c; }
+.intervention-composer .manual-grade-form .class-form-error { grid-area: error; margin: 0; padding: 5px 8px; font-size: 9px; }
 .intervention-composer form > button { display: inline-flex; width: auto; flex: 0 0 auto; align-items: center; justify-content: center; gap: 5px; padding: 0 9px; color: #fff; background: #da887a; border: 0; border-radius: 7px; font-size: 7px; cursor: pointer; }
+.intervention-composer .manual-grade-form > .manual-grade-submit { grid-area: button; min-height: 40px; padding: 0 10px; font-size: 9px; white-space: nowrap; }
 .no-student-selected { display: grid; flex: 1; align-content: center; justify-items: center; gap: 8px; color: #9592a4; font-size: 9px; }
 .no-student-selected > span { color: #8d81dc; font-size: 24px; }
 .monitor-card-footer { display: flex; height: 35px; align-items: center; justify-content: space-between; padding: 0 12px; color: #a09eac; border-top: 1px solid #f0eff4; font-size: 7px; }
@@ -538,6 +551,13 @@ a { color: inherit; text-decoration: none; }
   .monitor-tools { width: 100%; }
   .search-box { flex: 1; }
   .student-list-footer { flex-wrap: wrap; }
+}
+
+@media (max-width: 790px) {
+  .new-student-button { display: flex; width: 42px; min-height: 42px; justify-content: center; padding: 0; border-style: solid; }
+  .new-student-button span { display: none; }
+  .intervention-composer .manual-grade-form { grid-template-columns: minmax(82px, 105px) minmax(0, 1fr); grid-template-areas: "grade comment" "error error" "button button"; }
+  .intervention-composer .manual-grade-form > .manual-grade-submit { justify-self: end; }
 }
 
 @media (max-width: 570px) {
@@ -603,6 +623,12 @@ a { color: inherit; text-decoration: none; }
   .student-conversation { min-height: 350px; }
   .conversation-messages { min-height: 155px; }
   .teacher-footer { gap: 8px; font-size: 6px; }
+}
+
+@media (max-width: 570px) {
+  .new-student-button { width: 37px; min-height: 37px; }
+  .intervention-composer .manual-grade-form { grid-template-columns: 76px minmax(0, 1fr); gap: 7px; }
+  .intervention-composer .manual-grade-form > .manual-grade-submit { min-height: 36px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1400,3 +1426,57 @@ body { font-size: 15.5px; }
   .completion-steps { grid-template-columns: 1fr; }
 }
 .access-code-card > strong { overflow-wrap: anywhere; word-break: break-all; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.45; letter-spacing: 0; }
+
+/* Class enrollment and management */
+.group-select select { width: 100%; min-width: 0; flex: 1; color: inherit; background: transparent; border: 0; outline: 0; font: inherit; cursor: pointer; }
+.group-select select option { color: #333249; background: #fff; }
+.school-class-list { max-height: 220px; overflow-y: auto; }
+.new-task-class-select { margin-top: 12px; }
+.new-task-button { margin-top: 6px; }
+.class-management-card { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; padding: 20px 22px; background: #fff; border: 1px solid #e5e7ef; border-radius: 16px; box-shadow: 0 5px 20px #30304a08; }
+.class-management-copy { min-width: 0; }
+.class-management-copy h2 { margin: 4px 0 7px; color: #302f47; font-size: 22px; }
+.class-management-copy p { margin: 3px 0; color: #77768a; font-size: 13px; line-height: 1.5; }
+.class-management-copy p strong { color: #454359; }
+.class-student-names { color: #56546b !important; overflow-wrap: anywhere; }
+.class-member-note { max-width: 650px; color: #977544 !important; font-size: 12px !important; }
+.class-management-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.class-management-actions .button, .class-danger-button { min-height: 38px; gap: 7px; padding: 0 11px; border-radius: 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
+.class-secondary-button { color: #5d5a77; background: #fff; border: 1px solid #e3e3ed; }
+.class-secondary-button:hover { background: #f7f6fc; }
+.class-danger-button { display: inline-flex; align-items: center; justify-content: center; color: #a34148; background: #fff7f7; border: 1px solid #f1d7d9; }
+.class-danger-button:hover { background: #fff0f1; }
+.school-class-modal { width: min(100%, 560px); max-height: 88vh; overflow-y: auto; text-align: left; }
+.school-class-modal h2 { margin: 8px 0; color: #302f47; font-size: 25px; }
+.school-class-modal > label, .school-class-form label { display: block; margin: 14px 0 6px; color: #59576b; font-size: 13px; font-weight: 700; }
+.school-class-modal .school-class-form input, .school-class-modal .school-class-select { width: 100%; min-height: 46px; padding: 0 12px; color: #343248; background: #fff; border: 1px solid #dedee8; border-radius: 9px; font: inherit; }
+.school-class-modal .school-class-form input:focus, .school-class-modal .school-class-select:focus { border-color: #786bd0; outline: 3px solid #786bd01f; }
+.school-class-modal .form-hint { margin: 6px 0 0; color: #8a889a; font-size: 12px; line-height: 1.45; }
+.class-form-error { margin: 10px 0 0; padding: 9px 11px; color: #a23e46 !important; background: #fff3f3; border: 1px solid #f3d9db; border-radius: 8px; font-size: 13px; line-height: 1.45; }
+.school-class-modal .utility-actions .button { min-height: 42px; font-size: 13px; }
+.modal-delete-class { margin-top: 12px; }
+.student-enrollment-card { display: grid; gap: 12px; margin: 18px 0 19px; padding: 17px 19px; background: #fff; border: 1px solid #e8e7ef; border-radius: 14px; box-shadow: 0 3px 13px #34304e05; }
+.student-enrollment-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.student-enrollment-heading > div { display: grid; gap: 4px; }
+.student-enrollment-heading strong { color: #3b394f; font-size: 15px; }
+.student-enrollment-heading small { color: #898798; font-size: 12px; }
+.student-enrollment-heading .button { min-height: 40px; padding: 0 13px; border-radius: 9px; font-size: 13px; }
+.student-heading-actions { display: flex; align-items: center; gap: 10px; }
+.student-heading-actions .button { min-height: 40px; padding: 0 13px; border-radius: 9px; font-size: 13px; }
+.enrolled-class-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.enrolled-class-item { display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 3px; background: #f7f6fb; border: 1px solid #e8e7ef; border-radius: 22px; }
+.enrolled-class-chip { padding: 8px 11px; color: #69677b; background: #f7f6fb; border: 1px solid #e8e7ef; border-radius: 18px; font-size: 12px; font-weight: 650; cursor: pointer; }
+.enrolled-class-chip.active { color: #5c50bd; background: #f0edff; border-color: #d7d0ff; }
+.enrolled-class-item .enrolled-class-chip { background: transparent; border-color: transparent; }
+.enrolled-class-item .enrolled-class-chip.active { background: #f0edff; border-color: #d7d0ff; }
+.leave-enrolled-class { padding: 6px 5px; color: #a34148; background: transparent; border: 0; font-size: 11px; font-weight: 650; cursor: pointer; white-space: nowrap; }
+.leave-enrolled-class:disabled { opacity: .55; cursor: wait; }
+.enrolled-class-empty { color: #9896a5; font-size: 12px; }
+
+@media (max-width: 760px) {
+  .class-management-card { align-items: flex-start; flex-direction: column; padding: 16px; }
+  .class-management-actions { justify-content: flex-start; }
+  .class-management-actions .button { min-height: 36px; }
+  .student-enrollment-heading { align-items: flex-start; flex-direction: column; }
+  .student-heading-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
