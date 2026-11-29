@@ -5,7 +5,6 @@ export interface TaskLeaderboardEntry {
   name: string
   initials: string
   completedChallenges: number
-  points: number
   elapsedSeconds: number | null
   submittedAt: string | null
   isCurrent: boolean
@@ -15,7 +14,6 @@ interface ParticipantProgress {
   id: string
   name: string
   initials: string
-  points?: number
   completedChallenges?: number
   elapsedSeconds?: number
   submittedAt?: string | null
@@ -52,7 +50,6 @@ export function buildTaskLeaderboard(
       id: entry.student_id,
       name,
       initials,
-      points: entry.points ?? entry.score ?? previous?.points,
       completedChallenges: entry.completed_challenges ?? entry.completedChallenges ?? entry.answers?.length ?? previous?.completedChallenges,
       elapsedSeconds: entry.elapsed_seconds ?? previous?.elapsedSeconds,
       submittedAt: entry.submitted_at ?? previous?.submittedAt ?? null,
@@ -65,24 +62,21 @@ export function buildTaskLeaderboard(
       id: currentUser.id,
       name: currentUser.name,
       initials: currentUser.initials,
-      points: currentParticipant?.points,
       completedChallenges: Math.max(currentParticipant?.completedChallenges ?? 0, currentProgress),
       elapsedSeconds: currentParticipant?.elapsedSeconds ?? currentElapsedSeconds,
       submittedAt: currentParticipant?.submittedAt ?? null,
     })
   }
 
-  return [...participantsById.values()].map(({ id, name, initials, points, completedChallenges, elapsedSeconds, submittedAt }) => ({
+  return [...participantsById.values()].map(({ id, name, initials, completedChallenges, elapsedSeconds, submittedAt }) => ({
     id,
     name,
     initials,
     completedChallenges: Math.min(challengeCount, completedChallenges ?? 0),
-    points: points ?? 0,
     elapsedSeconds: elapsedSeconds ?? null,
     submittedAt: submittedAt ?? null,
     isCurrent: id === currentUser.id,
-  })).sort((first, second) => second.points - first.points
-    || second.completedChallenges - first.completedChallenges
+  })).sort((first, second) => second.completedChallenges - first.completedChallenges
     || compareElapsedSeconds(first.elapsedSeconds, second.elapsedSeconds))
 }
 

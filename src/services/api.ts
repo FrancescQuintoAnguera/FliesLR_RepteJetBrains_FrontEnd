@@ -11,7 +11,6 @@ export interface User {
   email: string
   group: string
   initials: string
-  score?: number
   completedChallenges?: number
   elapsedSeconds?: number
 }
@@ -74,7 +73,6 @@ export interface Classroom {
   gradingStatus?: string
   teacherComment?: string
   gradedAt?: string
-  totalPoints?: number
   dueAt?: string
   exercises?: TaskExercise[]
   exerciseMetadata?: TaskExerciseMetadata[]
@@ -119,7 +117,6 @@ export interface TaskExercise {
   title: string
   learning_objective: string
   prompt: string
-  points: number
   position: number
   starter_representation?: ProgramRepresentation | null
   reference_representation?: ProgramRepresentation | null
@@ -140,7 +137,6 @@ export interface Task {
   position?: number | null
   title: string
   description: string
-  total_points: number
   due_at: string
   exercises: TaskExercise[]
   created_by_id?: string
@@ -148,7 +144,6 @@ export interface Task {
 }
 
 export interface TaskWritePayload {
-  class_id: string
   class_id: string
   topic_id?: string
   position?: number
@@ -185,9 +180,6 @@ export interface TaskSubmission {
   submitted_at: string
   grading_status: string
   status?: string
-  score_points: number | null
-  best_score: number
-  points_added: number
   attempts_remaining: number
   feedback?: string | null
   grade?: number | null
@@ -195,7 +187,6 @@ export interface TaskSubmission {
   graded_at?: string | null
   answers: Array<TaskSubmissionAnswer & {
     grading_status: string
-    points_awarded: number
     feedback?: string | null
     duration_seconds?: number
     duration?: string
@@ -213,18 +204,13 @@ export interface TeacherTaskSubmission {
   submitted_at: string
   grading_status: string
   status?: string
-  score_points: number | null
   grade?: number | null
-  points_added: number
   feedback: string | null
-  grade?: number | null
   comment?: string | null
   graded_at?: string | null
-  answers: Array<TaskSubmissionAnswer & { grading_status: string; is_correct: boolean | null; points_awarded: number; feedback: string | null }>
   answers: Array<TaskSubmissionAnswer & {
     grading_status: string
     is_correct: boolean | null
-    points_awarded: number
     feedback: string | null
     duration_seconds?: number
     duration?: string
@@ -238,8 +224,6 @@ export interface TaskProgressEntry {
   student_name?: string
   student_email?: string
   role?: string
-  points?: number
-  score?: number
   completed_challenges?: number
   completedChallenges?: number
   elapsed_seconds?: number
@@ -251,7 +235,6 @@ export interface TaskProgressEntry {
 
 export interface TaskProgressPayload {
   current_step: number | string
-  points: number
   elapsed_seconds: number
   status: string
 }
@@ -263,7 +246,6 @@ export interface ExerciseGradeInput {
 }
 
 export interface TaskGradePayload {
-  grade: number
   grade: number
   answers: ExerciseGradeInput[]
   feedback?: string | null
@@ -409,12 +391,8 @@ export const apiEndpoints = {
   joinClass: '/api/classes/join',
   classMembership: (classId: string) => `/api/classes/${encodeURIComponent(classId)}/membership`,
   tasks: '/api/tasks',
-  classes: '/api/classes',
-  class: (classId: string) => `/api/classes/${encodeURIComponent(classId)}`,
   classTopics: (classId: string) => `/api/classes/${encodeURIComponent(classId)}/topics`,
   classTopic: (classId: string, topicId: string) => `/api/classes/${encodeURIComponent(classId)}/topics/${encodeURIComponent(topicId)}`,
-  joinClass: '/api/classes/join',
-  leaveClass: (classId: string) => `/api/classes/${encodeURIComponent(classId)}/membership`,
   task: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`,
   taskProgress: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/progress`,
   taskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions`,
@@ -727,7 +705,7 @@ function readNumber(record: BackendRecord, ...keys: string[]): number | undefine
 }
 
 function readSubmissionGrade(record: BackendRecord): number | null {
-  for (const candidate of [record.grade, record.manual_grade, record.score, record.auto_grade, record.teacher_grade]) {
+  for (const candidate of [record.grade, record.manual_grade, record.auto_grade, record.teacher_grade, record.final_grade]) {
     if (typeof candidate !== 'number' && typeof candidate !== 'string') continue
     const value = typeof candidate === 'string' ? candidate.trim() : candidate
     if (value === '') continue
@@ -763,18 +741,24 @@ function normalizeTaskSubmission(value: unknown): TaskSubmission | null {
   const normalizedStatus = grade !== null || Boolean(comment) || hasExerciseFeedback || ['graded', 'calificado', 'completed', 'auto_graded'].includes(rawStatus?.toLowerCase() ?? '')
     ? 'graded'
     : rawStatus ?? 'pending'
+  const {
+    score_points: _scorePoints,
+    scorePoints: _scorePointsCamel,
+    best_score: _bestScore,
+    bestScore: _bestScoreCamel,
+    points_added: _pointsAdded,
+    pointsAdded: _pointsAddedCamel,
+    ...submissionRecord
+  } = record
 
   return {
-    ...(record as unknown as TaskSubmission),
+    ...(submissionRecord as unknown as TaskSubmission),
     id: readString(record, 'id', 'submission_id') ?? '',
     task_id: readString(record, 'task_id', 'taskId') ?? '',
     attempt_number: readNumber(record, 'attempt_number', 'attemptNumber') ?? 1,
     submitted_at: readString(record, 'submitted_at', 'submittedAt') ?? '',
     grading_status: normalizedStatus,
     status: normalizedStatus,
-    score_points: readNumber(record, 'score_points', 'scorePoints') ?? null,
-    best_score: readNumber(record, 'best_score', 'bestScore') ?? 0,
-    points_added: readNumber(record, 'points_added', 'pointsAdded') ?? 0,
     attempts_remaining: readNumber(record, 'attempts_remaining', 'attemptsRemaining') ?? 0,
     feedback: comment,
     grade,
@@ -792,9 +776,16 @@ function normalizeTeacherTaskSubmission(value: unknown): TeacherTaskSubmission |
   const answers = Array.isArray(record.answers)
     ? record.answers as TeacherTaskSubmission['answers']
     : []
+  const {
+    score_points: _scorePoints,
+    scorePoints: _scorePointsCamel,
+    points_added: _pointsAdded,
+    pointsAdded: _pointsAddedCamel,
+    ...submissionRecord
+  } = record
 
   return {
-    ...(record as unknown as TeacherTaskSubmission),
+    ...(submissionRecord as unknown as TeacherTaskSubmission),
     id: submission.id,
     student_id: readString(record, 'student_id', 'studentId', 'user_id', 'userId') ?? '',
     student_name: readString(record, 'student_name', 'studentName', 'full_name', 'name') ?? '',
@@ -803,8 +794,6 @@ function normalizeTeacherTaskSubmission(value: unknown): TeacherTaskSubmission |
     submitted_at: submission.submitted_at,
     grading_status: submission.grading_status,
     status: submission.status,
-    score_points: submission.score_points,
-    points_added: submission.points_added,
     feedback: submission.comment ?? '',
     grade: submission.grade,
     comment: submission.comment,
@@ -823,8 +812,6 @@ function normalizeTaskProgressEntry(value: unknown): TaskProgressEntry | null {
   const studentName = readString(record, 'student_name', 'studentName', 'full_name', 'name')
   const studentEmail = readString(record, 'student_email', 'studentEmail', 'email')
   const role = readString(record, 'role', 'user_role', 'userRole')
-  const points = readNumber(record, 'points')
-  const score = readNumber(record, 'score')
   const completedChallenges = readNumber(record, 'completed_challenges', 'completedChallenges', 'completed_exercises', 'completedExercises')
   const elapsedSeconds = readNumber(record, 'elapsed_seconds', 'elapsedSeconds')
   const submittedAt = readString(record, 'submitted_at', 'submittedAt', 'completed_at', 'completedAt')
@@ -836,8 +823,6 @@ function normalizeTaskProgressEntry(value: unknown): TaskProgressEntry | null {
     ...(studentName ? { student_name: studentName } : {}),
     ...(studentEmail ? { student_email: studentEmail } : {}),
     role: role ?? 'student',
-    ...(points === undefined ? {} : { points }),
-    ...(score === undefined ? {} : { score }),
     ...(completedChallenges === undefined ? {} : { completed_challenges: completedChallenges }),
     ...(elapsedSeconds === undefined ? {} : { elapsed_seconds: elapsedSeconds }),
     ...(submittedAt ? { submitted_at: submittedAt } : {}),
@@ -889,7 +874,6 @@ function mapBackendUser(responseBody: unknown, fallbackEmail: string, role: User
   const user = getBackendUser(responseBody)
   const email = (user ? readString(user, 'email', 'username', 'user_name', 'sub') : null) ?? fallbackEmail
   const name = (user ? readString(user, 'full_name', 'fullName', 'name', 'display_name', 'displayName') : null) ?? email
-  const score = user ? readNumber(user, 'score') : undefined
   const completedChallenges = user ? readNumber(user, 'completed_challenges', 'completedChallenges') : undefined
   const elapsedSeconds = user ? readNumber(user, 'elapsed_seconds', 'elapsedSeconds') : undefined
   const group = user ? readString(user, 'group', 'group_name', 'groupName', 'class_name', 'school') : null
@@ -904,7 +888,6 @@ function mapBackendUser(responseBody: unknown, fallbackEmail: string, role: User
     email,
     group: group ?? (role === 'student' ? 'Alumnado' : 'Espacio educativo'),
     initials: (user ? readString(user, 'initials') : null) ?? deriveInitials(name),
-    ...(score === undefined ? {} : { score }),
     ...(completedChallenges === undefined ? {} : { completedChallenges }),
     ...(elapsedSeconds === undefined ? {} : { elapsedSeconds }),
   }
@@ -1022,6 +1005,24 @@ export const classApi = {
   async leaveClass(classId: string): Promise<void> {
     await requestApi(apiEndpoints.classMembership(classId), { method: 'DELETE' })
   },
+
+  getTopics(classId: string): Promise<ClassTopic[]> {
+    return requestJson<unknown>(apiEndpoints.classTopics(classId)).then((body) => getArrayResponse(body) as ClassTopic[])
+  },
+
+  createTopic(classId: string, name: string, position?: number): Promise<ClassTopic> {
+    return requestJson<ClassTopic>(apiEndpoints.classTopics(classId), {
+      method: 'POST',
+      body: JSON.stringify(position === undefined ? { name } : { name, position }),
+    })
+  },
+
+  updateTopic(classId: string, topicId: string, payload: { name?: string; position?: number }): Promise<ClassTopic> {
+    return requestJson<ClassTopic>(apiEndpoints.classTopic(classId, topicId), {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  },
 }
 
 export const taskApi = {
@@ -1090,7 +1091,11 @@ export const taskApi = {
   },
 
   async updateTaskProgress(taskId: string, payload: TaskProgressPayload): Promise<void> {
-    await requestApi(apiEndpoints.taskProgress(taskId), { method: 'POST', body: JSON.stringify(payload) })
+    await requestApi(apiEndpoints.taskProgress(taskId), {
+      method: 'POST',
+      // The API still requires this legacy field; keeping it at zero disables point accumulation.
+      body: JSON.stringify({ ...payload, points: 0 }),
+    })
   },
 
   async getMySubmissions(taskId: string): Promise<TaskSubmission[]> {
@@ -1118,63 +1123,6 @@ export const taskApi = {
 
   completeExercise(taskId: string, exerciseId: string): Promise<ExerciseAttempt> {
     return requestJson<ExerciseAttempt>(apiEndpoints.exerciseAttempt(taskId, exerciseId, 'complete'), { method: 'POST' })
-  },
-}
-
-export const classApi = {
-  getClasses(): Promise<SchoolClass[]> {
-    return requestJson<unknown>(apiEndpoints.classes).then((body) => getArrayResponse(body) as SchoolClass[])
-  },
-
-  getClass(classId: string): Promise<SchoolClass> {
-    return requestJson<SchoolClass>(apiEndpoints.class(classId))
-  },
-
-  createClass(name: string, password: string): Promise<SchoolClass> {
-    return requestJson<SchoolClass>(apiEndpoints.classes, {
-      method: 'POST',
-      body: JSON.stringify({ name, password }),
-    })
-  },
-
-  updateClass(classId: string, payload: { name?: string; password?: string }): Promise<SchoolClass> {
-    return requestJson<SchoolClass>(apiEndpoints.class(classId), {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    })
-  },
-
-  deleteClass(classId: string): Promise<void> {
-    return requestApi(apiEndpoints.class(classId), { method: 'DELETE' }).then(() => undefined)
-  },
-
-  joinClass(name: string, password: string): Promise<SchoolClass> {
-    return requestJson<SchoolClass>(apiEndpoints.joinClass, {
-      method: 'POST',
-      body: JSON.stringify({ name, password }),
-    })
-  },
-
-  leaveClass(classId: string): Promise<void> {
-    return requestApi(apiEndpoints.leaveClass(classId), { method: 'DELETE' }).then(() => undefined)
-  },
-
-  getTopics(classId: string): Promise<ClassTopic[]> {
-    return requestJson<unknown>(apiEndpoints.classTopics(classId)).then((body) => getArrayResponse(body) as ClassTopic[])
-  },
-
-  createTopic(classId: string, name: string, position?: number): Promise<ClassTopic> {
-    return requestJson<ClassTopic>(apiEndpoints.classTopics(classId), {
-      method: 'POST',
-      body: JSON.stringify(position === undefined ? { name } : { name, position }),
-    })
-  },
-
-  updateTopic(classId: string, topicId: string, payload: { name?: string; position?: number }): Promise<ClassTopic> {
-    return requestJson<ClassTopic>(apiEndpoints.classTopic(classId, topicId), {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    })
   },
 }
 
@@ -1216,7 +1164,6 @@ export const userApi = {
       return [{
         ...mapBackendUser(record, email, role),
         id: readString(record, 'id', 'user_id') ?? email,
-        score: readNumber(record, 'score') ?? 0,
       }]
     })
   },

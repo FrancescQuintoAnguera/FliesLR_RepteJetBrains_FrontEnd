@@ -11,14 +11,13 @@ const scratchTokenDefinitions: Record<string, ScratchTokenDefinition> = {
   obstacle: { label: 'Si hay obstáculo', hint: 'Una condición', shape: 'control' },
   turn: { label: 'Girar a la derecha', hint: 'Cambiar de dirección', shape: 'motion' },
   move: { label: 'Avanzar 1 paso', hint: 'Movimiento', shape: 'motion' },
-  set: { label: 'Poner puntos a 2', hint: 'Valor inicial', shape: 'coral' },
-  add: { label: 'Sumar 2 puntos', hint: 'Actualizar el valor', shape: 'coral' },
-  show: { label: 'Mostrar los puntos', hint: 'Enseñar el resultado', shape: 'coral' },
+  set: { label: 'Poner el valor a 2', hint: 'Valor inicial', shape: 'coral' },
+  add: { label: 'Sumar 2 al valor', hint: 'Actualizar la variable', shape: 'coral' },
+  show: { label: 'Mostrar el valor', hint: 'Enseñar el resultado', shape: 'coral' },
   check: { label: 'Leer la humedad', hint: 'Observar un dato', shape: 'sensing' },
   dry: { label: 'Si la planta está seca', hint: 'Una condición', shape: 'control' },
   water: { label: 'Regar la planta', hint: 'Acción del sistema', shape: 'action' },
   wait: { label: 'Esperar 1 segundo', hint: 'Pausa', shape: 'amber' },
-  point: { label: 'Sumar punto', hint: 'Actualizar el marcador', shape: 'coral' },
   jump: { label: 'Saltar la roca', hint: 'Evitar un obstáculo', shape: 'action' },
   condition: { label: 'Si se cumple la condición', hint: 'Una condición', shape: 'control' },
 }
@@ -42,7 +41,6 @@ const scratchTokenAliases: Record<string, string> = {
   si_la_planta_esta_seca: 'dry',
   regar_la_planta: 'water',
   esperar_1_segundo: 'wait',
-  sumar_punto: 'point',
   saltar_la_roca: 'jump',
   event_whenflagclicked: 'start',
   event_whenkeypressed: 'start',
@@ -144,12 +142,12 @@ function makeScratchBlock(token: string, id: string, fields: Record<string, unkn
     if (seconds) label = `Esperar ${seconds} ${seconds === '1' ? 'segundo' : 'segundos'}`
   } else if (canonical === 'set') {
     const value = readField(fields, 'VALUE', 'NUM', 'NUMBER')
-    if (value) label = `Poner puntos a ${value}`
+    if (value) label = `Poner el valor a ${value}`
   } else if (canonical === 'add') {
     const amount = readField(fields, 'VALUE', 'NUM', 'AMOUNT')
     const first = readField(fields, 'NUM1')
     const second = readField(fields, 'NUM2')
-    if (amount) label = `Sumar ${amount} puntos`
+    if (amount) label = `Sumar ${amount} al valor`
     else if (first && second) label = `Sumar ${first} + ${second}`
   }
 

@@ -47,7 +47,6 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
       { id: 'obstacle', label: 'Si hay obstáculo', hint: 'Una condición', color: 'amber' },
       { id: 'move', label: 'Avanzar 1 paso', hint: 'Movimiento', color: 'green' },
       { id: 'turn', label: 'Girar a la derecha', hint: 'Cambiar de dirección', color: 'pink' },
-      { id: 'point', label: 'Sumar punto', hint: 'Actualizar el marcador', color: 'cyan' },
       { id: 'wait', label: 'Esperar 1 segundo', hint: 'Pausa', color: 'slate' },
     ],
     answer: ['start', 'repeat', 'obstacle', 'turn', 'move'],
@@ -69,16 +68,16 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
     answer: ['start', 'repeat', 'check', 'dry', 'water', 'wait'],
   },
   {
-    title: '¿Cuántos puntos aparecerán?',
-    prompt: 'El marcador empieza en 2 y aumenta en cada vuelta. Ordena las instrucciones para mostrar el resultado al terminar tres repeticiones.',
-    objective: 'Pon los puntos a 2, repite tres veces la suma de 2 puntos y muestra el resultado al final.',
+    title: '¿Qué valor tendrá la variable?',
+    prompt: 'La variable empieza en 2 y aumenta en cada vuelta. Ordena las instrucciones para mostrar su valor al terminar tres repeticiones.',
+    objective: 'Asigna 2 a la variable, repite tres veces la suma de 2 y muestra el valor al final.',
     hint: 'El bloque de mostrar va después del bucle, no dentro de cada repetición.',
     blocks: [
       { id: 'start', label: 'Al iniciar', hint: 'Punto de partida', color: 'violet' },
-      { id: 'set', label: 'Poner puntos a 2', hint: 'Valor inicial', color: 'blue' },
+      { id: 'set', label: 'Poner el valor a 2', hint: 'Valor inicial', color: 'blue' },
       { id: 'repeat', label: 'Repetir 3 veces', hint: 'Un bucle con límite', color: 'amber' },
-      { id: 'add', label: 'Sumar 2 puntos', hint: 'Actualizar el valor', color: 'green' },
-      { id: 'show', label: 'Mostrar los puntos', hint: 'Enseñar el resultado', color: 'pink' },
+      { id: 'add', label: 'Sumar 2 al valor', hint: 'Actualizar la variable', color: 'green' },
+      { id: 'show', label: 'Mostrar el valor', hint: 'Enseñar el resultado', color: 'pink' },
       { id: 'turn', label: 'Girar a la derecha', hint: 'Cambiar de dirección', color: 'cyan' },
       { id: 'wait', label: 'Esperar 1 segundo', hint: 'Pausa', color: 'slate' },
     ],
@@ -95,7 +94,6 @@ const challengeDefinitions: { title: string; prompt: string; objective: string; 
       { id: 'obstacle', label: 'Si hay obstáculo', hint: 'Una condición', color: 'amber' },
       { id: 'jump', label: 'Saltar la roca', hint: 'Evitar un obstáculo', color: 'green' },
       { id: 'turn', label: 'Girar hacia la bandera', hint: 'Cambiar de dirección', color: 'pink' },
-      { id: 'point', label: 'Sumar punto', hint: 'Actualizar el marcador', color: 'cyan' },
     ],
     answer: ['start', 'move', 'obstacle', 'jump', 'turn'],
   },
@@ -181,7 +179,6 @@ function mapOwnSubmission(submission: TaskSubmission): TaskProgressEntry {
     student_id: props.user.id,
     student_name: props.user.name,
     student_email: props.user.email,
-    ...(submission.score_points === null ? {} : { points: submission.score_points }),
     completed_challenges: submission.answers.filter((answer) => answer.representation.nodes.length > 0).length,
     submitted_at: submission.submitted_at,
     answers: submission.answers,
@@ -192,14 +189,7 @@ const challenge = computed(() => challenges.value[challengeIndex.value]!)
 const challengeCount = computed(() => challenges.value.length)
 const challengeNumber = computed(() => Math.min(challengeIndex.value + 1, challengeCount.value))
 const taskStatement = computed(() => parseTaskDescription(props.classroom.subtitle).statement || 'Sigue las instrucciones que ha preparado tu profesor.')
-const totalPoints = computed(() => savedSubmission.value?.score_points ?? 0)
-const finalGrade = computed(() => {
-  const grade = savedSubmission.value?.grade
-  if (grade !== null && grade !== undefined) return grade
-  const score = savedSubmission.value?.score_points
-  const maximum = props.classroom.totalPoints ?? 0
-  return score === null || score === undefined || maximum <= 0 ? null : Number((score / maximum * 10).toFixed(1))
-})
+const finalGrade = computed(() => savedSubmission.value?.grade ?? null)
 const gradeLabel = computed(() => finalGrade.value === null ? 'Pendiente de evaluación' : 'Calificado')
 const teacherComment = computed(() => savedSubmission.value?.comment ?? savedSubmission.value?.feedback ?? null)
 const timerLabel = computed(() => formatTime(elapsedSeconds.value))
@@ -285,11 +275,9 @@ async function persistTaskProgress() {
   isSavingProgress = true
   do {
     hasPendingProgressSave = false
-    const ownProgress = taskSubmissions.value.find((entry) => entry.student_id === props.user.id)
     try {
       await taskApi.updateTaskProgress(props.classroom.id, {
         current_step: completedAnswers.value.length,
-        points: ownProgress?.points ?? ownProgress?.score ?? savedSubmission.value?.score_points ?? 0,
         elapsed_seconds: elapsedSeconds.value,
         status: skippedExerciseIds.value.size > 0 ? 'failed' : 'active',
       })
@@ -333,7 +321,6 @@ async function refreshCompletionSubmission() {
 
     const refreshedSubmission: TaskSubmission = {
       ...latestSubmission,
-      score_points: latestSubmission.score_points ?? currentSubmission.score_points,
       grade: latestSubmission.grade ?? currentSubmission.grade ?? null,
       comment: latestSubmission.comment ?? latestSubmission.feedback ?? currentSubmission.comment ?? currentSubmission.feedback ?? null,
       feedback: latestSubmission.feedback ?? latestSubmission.comment ?? currentSubmission.feedback ?? currentSubmission.comment ?? null,
@@ -361,11 +348,6 @@ onUnmounted(() => {
 
 function formatTime(seconds: number): string {
   return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`
-}
-
-function formatSubmissionDate(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' })
 }
 
 function getBlockShape(blockId: string): ScratchBlockShape {
@@ -571,7 +553,6 @@ async function checkSolution() {
   feedback.value = `¡Reto ${challengeIndex.value + 1} completado!`
   solution.value = []
   void persistTaskProgress()
-  if (completedAnswers.value.length === challenges.value.length) {
   if (solvedCount.value === challenges.value.length) {
     await taskApi.completeExercise(props.classroom.id, exerciseId).catch((error) => console.warn('Could not complete exercise timing.', error))
     isLocked.value = true
@@ -670,8 +651,8 @@ async function finalizeCompletion() {
         <ol class="leaderboard-list">
           <li v-for="(entry, index) in leaderboard" :key="entry.id" :class="['leaderboard-entry', { 'is-current-student': entry.isCurrent }]">
             <span class="leaderboard-rank">{{ String(index + 1).padStart(2, '0') }}</span><span class="leaderboard-avatar">{{ entry.initials }}</span>
-            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/{{ challengeCount }} retos</span><span>{{ entry.points }} pts</span></div><div class="leaderboard-progress"><span :style="{ width: `${Math.min(100, entry.completedChallenges / challengeCount * 100)}%` }"></span></div></div>
-            <span class="leaderboard-time">{{ entry.submittedAt ? formatSubmissionDate(entry.submittedAt) : entry.completedChallenges >= challengeCount ? 'Completado' : 'En curso' }}</span>
+            <div class="leaderboard-student"><div class="leaderboard-name"><strong>{{ entry.name }}</strong><span v-if="entry.isCurrent" class="you-badge">Tú</span></div><div class="leaderboard-progress-copy"><span>{{ entry.completedChallenges }}/{{ challengeCount }} retos</span><span>{{ entry.elapsedSeconds === null ? 'Tiempo pendiente' : formatTime(entry.elapsedSeconds) }}</span></div><div class="leaderboard-progress"><span :style="{ width: `${Math.min(100, entry.completedChallenges / challengeCount * 100)}%` }"></span></div></div>
+            <span class="leaderboard-time">{{ entry.completedChallenges >= challengeCount ? 'Completado' : entry.completedChallenges ? 'En curso' : 'Sin empezar' }}</span>
           </li>
         </ol>
         <p v-if="!leaderboard.length" class="leaderboard-empty">Aún no hay alumnos con entregas en este reto.</p>
@@ -679,7 +660,7 @@ async function finalizeCompletion() {
       </aside>
 
       <section class="block-workspace" aria-label="Reto de bloques">
-        <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ challengeNumber }} DE {{ challengeCount }}</span><h1>{{ challenge.title }}</h1></div><span class="points-chip"><Sparkles :size="15" /> {{ savedSubmission?.score_points ?? '—' }} pts</span></div>
+        <div class="exercise-heading"><div><span class="exercise-kicker">{{ classroom.course }} · RETO {{ challengeNumber }} DE {{ challengeCount }}</span><h1>{{ challenge.title }}</h1></div></div>
         <div class="exercise-progress"><span :style="{ width: `${progressPercentage}%` }"></span></div>
         <aside class="task-statement-card"><span>ENUNCIADO GENERAL DEL RETO</span><p>{{ taskStatement }}</p></aside>
         <p class="exercise-prompt">{{ challenge.prompt }}</p>
@@ -711,7 +692,7 @@ async function finalizeCompletion() {
 
     <ProfileModal v-if="showProfile" :user="user" @close="showProfile = false" @logout="emit('logout')" @update-name="emit('updateName', $event)" />
     <div v-if="showHelp" class="modal-backdrop" role="presentation" @click.self="showHelp = false"><section class="utility-modal" role="dialog" aria-modal="true" aria-labelledby="chat-help-title"><button class="modal-close icon-button" type="button" aria-label="Cerrar" @click="showHelp = false"><X :size="18" /></button><span class="welcome-kicker">AYUDA PARA AVANZAR</span><h2 id="chat-help-title">Tu espacio de retos</h2><p>Construye una solución visual y revisa cómo colaboran los bloques, paso a paso.</p><ul class="utility-list"><li>Pulsa un bloque para añadirlo o arrástralo para colocarlo en el lugar adecuado.</li><li>Pulsa un bloque de tu secuencia para quitarlo y vuelve a ordenar cuando quieras.</li><li>Aina te dará preguntas y pistas para que descubras la lógica sin resolver el reto por ti.</li></ul><div class="utility-actions"><button class="button button-primary" type="button" @click="showHelp = false">Volver al reto</button></div></section></div>
-    <div v-if="showCompletion" class="modal-backdrop completion-backdrop" role="presentation"><section class="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div class="completion-confetti"><Sparkles :size="25" /></div><span class="welcome-kicker">¡LO HAS CONSEGUIDO!</span><h2 id="completion-title">{{ skippedCount ? 'Has llegado al final de las preguntas' : '¡Has completado todos los retos!' }}</h2><p>{{ skippedCount ? `${skippedCount} pregunta${skippedCount === 1 ? '' : 's'} queda${skippedCount === 1 ? '' : 'n'} sin resolver y se enviará${skippedCount === 1 ? '' : 'n'} como incorrecta${skippedCount === 1 ? '' : 's'}.` : finalGrade === null ? 'Tu nota aparece cuando el servidor haya evaluado la entrega.' : 'Tu profesor ya ha evaluado la entrega.' }}</p><p v-if="teacherComment" class="completion-teacher-feedback">Comentario de tu profesor: «{{ teacherComment }}»</p><div class="final-grade"><strong>{{ finalGrade === null ? '—' : finalGrade.toFixed(1) }}</strong><span>/ 10</span><small>{{ savedSubmission ? gradeLabel : 'Entrega sin guardar' }}</small></div><div class="completion-stats"><div><strong>{{ savedSubmission?.score_points ?? '—' }}</strong><span>puntos guardados</span></div><div><strong>{{ timerLabel }}</strong><span>tiempo en el reto</span></div><div><strong>{{ solvedCount }}/4</strong><span>retos superados</span></div></div><ol class="completion-steps"><li v-for="(item, index) in challenges" :key="item.title" :class="{ 'completion-step-skipped': skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '') }"><span><X v-if="skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '')" :size="15" /><Check v-else :size="15" /></span><strong>Reto {{ index + 1 }} · {{ skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '') ? 'Sin resolver' : 'Superado' }}</strong><small>{{ item.title }}</small></li></ol><p v-if="submissionError" class="exercise-feedback feedback-error" role="alert">{{ submissionError }}</p><button class="button button-primary completion-finish" type="button" :disabled="submitting" @click="finalizeCompletion">{{ submitting ? 'Guardando entrega...' : savedSubmission ? 'Finalizar y ver mis clases' : 'Guardar entrega y consultar nota' }}</button></section></div>
+    <div v-if="showCompletion" class="modal-backdrop completion-backdrop" role="presentation"><section class="completion-modal" role="dialog" aria-modal="true" aria-labelledby="completion-title"><div class="completion-confetti"><Sparkles :size="25" /></div><span class="welcome-kicker">¡LO HAS CONSEGUIDO!</span><h2 id="completion-title">{{ skippedCount ? 'Has llegado al final de las preguntas' : '¡Has completado todos los retos!' }}</h2><p>{{ skippedCount ? `${skippedCount} pregunta${skippedCount === 1 ? '' : 's'} queda${skippedCount === 1 ? '' : 'n'} sin resolver y se enviará${skippedCount === 1 ? '' : 'n'} como incorrecta${skippedCount === 1 ? '' : 's'}.` : finalGrade === null ? 'Tu nota aparece cuando el servidor haya evaluado la entrega.' : 'Tu profesor ya ha evaluado la entrega.' }}</p><p v-if="teacherComment" class="completion-teacher-feedback">Comentario de tu profesor: «{{ teacherComment }}»</p><div class="final-grade"><strong>{{ finalGrade === null ? '—' : finalGrade.toFixed(1) }}</strong><span>/ 10</span><small>{{ savedSubmission ? gradeLabel : 'Entrega sin guardar' }}</small></div><div class="completion-stats"><div><strong>{{ timerLabel }}</strong><span>tiempo en el reto</span></div><div><strong>{{ solvedCount }}/{{ challengeCount }}</strong><span>preguntas superadas</span></div><div><strong>{{ skippedCount }}</strong><span>sin resolver</span></div></div><ol class="completion-steps"><li v-for="(item, index) in challenges" :key="item.title" :class="{ 'completion-step-skipped': skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '') }"><span><X v-if="skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '')" :size="15" /><Check v-else :size="15" /></span><strong>Reto {{ index + 1 }} · {{ skippedExerciseIds.has(classroom.exercises?.[index]?.id ?? '') ? 'Sin resolver' : 'Superado' }}</strong><small>{{ item.title }}</small></li></ol><p v-if="submissionError" class="exercise-feedback feedback-error" role="alert">{{ submissionError }}</p><button class="button button-primary completion-finish" type="button" :disabled="submitting" @click="finalizeCompletion">{{ submitting ? 'Guardando entrega...' : savedSubmission ? 'Finalizar y ver mis clases' : 'Guardar entrega y consultar nota' }}</button></section></div>
   </main>
 </template>
 
@@ -840,7 +821,6 @@ async function finalizeCompletion() {
 .exercise-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .exercise-kicker { color: #8181a2; font-size: 9px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
 .exercise-heading h1 { margin: 7px 0 0; color: #1e293b; font-size: clamp(20px, 2vw, 25px); font-weight: 750; letter-spacing: -.7px; line-height: 1.2; }
-.points-chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 7px 10px; border: 1px solid #fde68a; border-radius: 999px; color: #a16207; background: #fffbeb; font-size: 10px; font-weight: 750; }
 .exercise-progress { height: 5px; overflow: hidden; margin: 17px 0; border-radius: 999px; background: #eef2f7; }
 .exercise-progress > span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #818cf8, #6366f1); transition: width .3s ease; }
 .task-statement-card { margin: 0 0 12px; padding: 13px 15px; border: 1px solid #e4e1fb; border-left: 4px solid #7668d8; border-radius: 11px; background: #f8f7ff; }
@@ -1006,7 +986,6 @@ async function finalizeCompletion() {
   .block-workspace { min-height: 0; padding: 16px; }
   .tutor-workspace-panel { min-height: 460px; grid-column: auto; }
   .exercise-heading h1 { font-size: 20px; }
-  .points-chip { padding: 6px 8px; font-size: 9px; }
   .logic-block { min-width: 0; max-width: none; flex: 1 1 138px; }
   .exercise-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 8px; }
   .check-solution-button { grid-column: 1 / -1; }
@@ -1033,7 +1012,6 @@ async function finalizeCompletion() {
 .leaderboard-self-card small { font-size: 12px; }
 .exercise-kicker { font-size: 11px; }
 .exercise-heading h1 { font-size: 25px; }
-.points-chip { font-size: 14px; }
 .exercise-prompt, .objective-note { font-size: 16.5px; }
 .block-section-heading h2 { font-size: 16px; }
 .block-section-heading p { font-size: 13px; }

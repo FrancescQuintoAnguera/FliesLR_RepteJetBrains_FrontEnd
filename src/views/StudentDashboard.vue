@@ -72,7 +72,7 @@ async function loadClasses() {
     for (const task of tasks) {
       const taskSubmissions = submissions.get(task.id) ?? []
       const latestSubmission = getLatestSubmission(taskSubmissions)
-      if (latestSubmission) updateGradeNotification(task.id, task.title, task.total_points, latestSubmission)
+      if (latestSubmission) updateGradeNotification(task.id, task.title, latestSubmission)
     }
   } catch (error) {
     console.error('Could not load student tasks.', error)
@@ -84,7 +84,7 @@ async function loadClasses() {
 
 function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroom {
   const latestSubmission = getLatestSubmission(submissions)
-  const grade = latestSubmission ? getSubmissionGrade(latestSubmission, task.total_points) : null
+  const grade = latestSubmission ? getSubmissionGrade(latestSubmission) : null
   const description = parseTaskDescription(task.description)
   const objective = description.course || task.exercises[0]?.learning_objective || 'Programación'
   return {
@@ -101,7 +101,6 @@ function mapTaskToClassroom(task: Task, submissions: TaskSubmission[]): Classroo
     ...(latestSubmission?.grading_status ? { gradingStatus: latestSubmission.grading_status.toLowerCase() } : {}),
     ...((latestSubmission?.comment ?? latestSubmission?.feedback) ? { teacherComment: latestSubmission.comment ?? latestSubmission.feedback ?? undefined } : {}),
     ...(latestSubmission?.graded_at ? { gradedAt: latestSubmission.graded_at } : {}),
-    totalPoints: task.total_points,
     dueAt: task.due_at,
     exercises: task.exercises,
     ...(description.exercise_metadata ? { exerciseMetadata: description.exercise_metadata } : {}),
@@ -180,19 +179,17 @@ function getLatestSubmission(submissions: TaskSubmission[]): TaskSubmission | un
   return [...submissions].sort((first, second) => Date.parse(second.submitted_at) - Date.parse(first.submitted_at))[0]
 }
 
-function getSubmissionGrade(submission: TaskSubmission, totalPoints: number): number | null {
+function getSubmissionGrade(submission: TaskSubmission): number | null {
   if (submission.grade !== null && submission.grade !== undefined && Number.isFinite(submission.grade)) return submission.grade
-  if (submission.status !== 'graded' && submission.grading_status.toLowerCase() !== 'graded') return null
-  const score = submission.score_points
-  return score !== null && totalPoints > 0 ? Number((score / totalPoints * 10).toFixed(1)) : null
+  return null
 }
 
 function formatGrade(grade: number): string {
   return Number.isInteger(grade) ? String(grade) : grade.toFixed(1)
 }
 
-function updateGradeNotification(taskId: string, taskTitle: string, totalPoints: number, submission: TaskSubmission) {
-  const grade = getSubmissionGrade(submission, totalPoints)
+function updateGradeNotification(taskId: string, taskTitle: string, submission: TaskSubmission) {
+  const grade = getSubmissionGrade(submission)
   const comment = submission.comment ?? submission.feedback ?? null
   if (grade === null && !comment) return
 
@@ -231,7 +228,7 @@ async function refreshCompletedSubmissions() {
       if (!submissions?.length) continue
       const latestSubmission = getLatestSubmission(submissions)
       if (!latestSubmission) continue
-      const grade = getSubmissionGrade(latestSubmission, classroom.totalPoints ?? 0)
+      const grade = getSubmissionGrade(latestSubmission)
       const comment = latestSubmission.comment ?? latestSubmission.feedback ?? undefined
       classes.value = classes.value.map((current) => current.id !== classroom.id ? current : {
         ...current,
@@ -240,7 +237,7 @@ async function refreshCompletedSubmissions() {
         teacherComment: comment ?? undefined,
         gradedAt: latestSubmission.graded_at ?? undefined,
       })
-      updateGradeNotification(classroom.id, classroom.title, classroom.totalPoints ?? 0, latestSubmission)
+      updateGradeNotification(classroom.id, classroom.title, latestSubmission)
     }
   } finally {
     isRefreshingSubmissions = false

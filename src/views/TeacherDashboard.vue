@@ -185,10 +185,7 @@ watch(selectedStudentId, () => {
 function getGlobalGrade(submission: TeacherTaskSubmission | null): number | null {
   if (!submission) return null
   if (typeof submission.grade === 'number' && Number.isFinite(submission.grade)) return submission.grade
-  const task = activeTask.value
-  return submission.score_points !== null && task && task.total_points > 0
-    ? Number((submission.score_points / task.total_points * 10).toFixed(1))
-    : null
+  return null
 }
 
 function isSubmissionGraded(submission: TeacherTaskSubmission | null): boolean {
@@ -208,8 +205,14 @@ function enrolledStudentLabel(schoolClass: ClassRecord): string {
 }
 
 const participation = computed(() => {
+  if (tracking.value) return Math.round(tracking.value.participation)
   const enrolledCount = enrolledStudentCount(activeSchoolClass.value)
   return enrolledCount > 0 ? Math.min(100, Math.round((latestSubmissions.value.length / enrolledCount) * 100)) : 0
+})
+const studentsWithSubmissions = computed(() => tracking.value?.students_with_submissions ?? latestSubmissions.value.length)
+const averageTime = computed(() => {
+  const value = tracking.value?.average_time
+  return value && value !== '-' ? value : '—'
 })
 const dateLabel = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })
 let submissionsRefreshTimer: number | undefined
@@ -366,7 +369,7 @@ function formatSubmittedAt(value: string) {
 const exerciseTemplates: (ExerciseDraft & { blocks: string[] })[] = [
   { title: 'El robot que nunca se detiene', prompt: 'Guía a Bit por el pasillo, gira si detecta un obstáculo y después avanza.', objective: 'Repite la comprobación; si hay obstáculo, gira y después avanza.', blocks: ['start', 'repeat', 'obstacle', 'turn', 'move'] },
   { title: 'Una condición para las plantas', prompt: 'Al iniciar, repite 5 veces: lee la humedad y, si la planta está seca, riégala; después espera 1 segundo.', objective: 'Ordena los bloques para iniciar, repetir cinco veces, leer la humedad, regar solo si está seca y esperar 1 segundo.', blocks: ['start', 'repeat', 'check', 'dry', 'water', 'wait'] },
-  { title: '¿Cuántos puntos aparecerán?', prompt: 'Inicializa el marcador en 2, suma 2 puntos durante tres repeticiones y muestra el resultado al terminar.', objective: 'Pon los puntos a 2, repite tres veces la suma de 2 puntos y muestra el resultado al final.', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
+  { title: '¿Qué valor tendrá la variable?', prompt: 'Inicializa una variable en 2, súmale 2 durante tres repeticiones y muestra el resultado al terminar.', objective: 'Asigna 2 a la variable, repite tres veces la suma de 2 y muestra su valor al final.', blocks: ['start', 'set', 'repeat', 'add', 'show'] },
   { title: 'El camino hasta la bandera', prompt: 'Ayuda a Bit a llegar a la bandera: avanza, salta si encuentra la roca y gira hacia la meta.', objective: 'Bit debe avanzar, comprobar si hay una roca, saltarla y girar hacia la bandera.', blocks: ['start', 'move', 'obstacle', 'jump', 'turn'] },
 ]
 
@@ -670,15 +673,11 @@ async function unlockStudent() {
     return
   }
   gradeError.value = ''
-  let pointsLeft = Math.round(requestedGrade / 10 * task.total_points)
   const answers: TaskGradePayload['answers'] = submission.answers.map((answer) => {
-    const maximum = task.exercises.find((exercise) => exercise.id === answer.exercise_id)?.points ?? 0
-    const pointsAwarded = Math.min(maximum, pointsLeft)
-    pointsLeft -= pointsAwarded
     const feedback = gradeFeedback.value.trim()
     return {
       exercise_id: answer.exercise_id,
-      is_correct: maximum > 0 && pointsAwarded >= maximum,
+      is_correct: answer.is_correct ?? false,
       ...(feedback ? { feedback } : {}),
     }
   })
@@ -698,7 +697,7 @@ async function unlockStudent() {
 
 function exportSubmission() {
   if (!selectedStudent.value || !selectedSubmission.value) return
-  const transcript = selectedStudent.value.answers.map((answer) => `${answer.representation.nodes.map((node) => node.type).join(' → ')} · ${answer.points_awarded} puntos`).join('\n')
+  const transcript = selectedStudent.value.answers.map((answer) => `${answer.representation.nodes.map((node) => node.type).join(' → ')} · ${answer.is_correct === null ? 'Pendiente de revisión' : answer.is_correct ? 'Correcto' : 'Necesita revisión'}${answer.duration ? ` · ${answer.duration}` : ''}`).join('\n')
   const content = `${activeClass.value.title} · ${selectedStudent.value.name}\nIntento ${selectedSubmission.value.attempt_number} · ${selectedStudent.value.elapsed}\n\n${transcript}`
   const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')

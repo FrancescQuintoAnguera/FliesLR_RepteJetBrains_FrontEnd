@@ -129,7 +129,7 @@ test('round-trips submitted nested control blocks without moving them outside th
 
   const parsed = parseScratchBlockAnswer(createScratchBlockRepresentation(script))
 
-  assert.deepEqual(parsed.map(({ label }) => label), ['Al iniciar', 'Repetir 5 veces', 'Mostrar los puntos'])
+  assert.deepEqual(parsed.map(({ label }) => label), ['Al iniciar', 'Repetir 5 veces', 'Mostrar el valor'])
   assert.deepEqual(parsed[1]?.children.map(({ label }) => label), ['Leer la humedad', 'Si la planta está seca', 'Esperar 1 segundo'])
   assert.deepEqual(parsed[1]?.children[1]?.children.map(({ label }) => label), ['Regar la planta'])
 })
