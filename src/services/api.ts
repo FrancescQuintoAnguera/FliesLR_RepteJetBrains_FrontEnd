@@ -77,6 +77,7 @@ export interface TaskExerciseInput {
 
 export interface Task {
   id: string
+  class_id?: string | null
   title: string
   description: string
   total_points: number
@@ -87,6 +88,7 @@ export interface Task {
 }
 
 export interface TaskWritePayload {
+  class_id?: string
   title: string
   description: string
   total_points: number
@@ -134,6 +136,7 @@ export interface TeacherTaskSubmission {
   submitted_at: string
   grading_status: string
   score_points: number | null
+  grade?: number | null
   points_added: number
   feedback: string | null
   answers: Array<TaskSubmissionAnswer & { grading_status: string; is_correct: boolean | null; points_awarded: number; feedback: string | null }>
@@ -156,13 +159,40 @@ export interface TaskProgressEntry {
 export interface ExerciseGradeInput {
   exercise_id: string
   is_correct: boolean
-  points_awarded: number
   feedback?: string | null
 }
 
 export interface TaskGradePayload {
+  grade: number
   answers: ExerciseGradeInput[]
   feedback?: string | null
+}
+
+export interface TaskTrackingSubmission {
+  submission_id: string
+  student_id: string
+  student_name: string
+  student_email: string
+  submitted_at: string
+  status: 'pending' | 'evaluated'
+  elapsed_seconds: number | null
+  grade: number | null
+  feedback: string | null
+}
+
+export interface TaskTracking {
+  students_with_submissions: number
+  average_time: string
+  participation: number
+  total_submissions: number
+  delivery_status: {
+    status: 'no_submissions' | 'in_progress' | 'completed'
+    total_submissions: number
+    pending: number
+    evaluated: number
+    not_submitted: number
+  }
+  submissions: TaskTrackingSubmission[]
 }
 
 export interface ChatMessage {
@@ -218,6 +248,8 @@ export const apiEndpoints = {
   task: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}`,
   taskProgress: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/progress`,
   taskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions`,
+  taskTracking: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/tracking`,
+  taskSubmissionDetail: (taskId: string, submissionId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}`,
   myTaskSubmissions: (taskId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/me`,
   gradeSubmission: (taskId: string, submissionId: string) => `/api/tasks/${encodeURIComponent(taskId)}/submissions/${encodeURIComponent(submissionId)}/grade`,
 } as const
@@ -641,6 +673,24 @@ export const taskApi = {
   async getTaskSubmissions(taskId: string, currentUserRole: UserRole): Promise<TeacherTaskSubmission[]> {
     if (currentUserRole !== 'teacher') throw new Error('Solo el profesorado puede consultar todas las entregas.')
     return requestJson<unknown>(apiEndpoints.taskSubmissions(taskId)).then((body) => getArrayResponse(body) as TeacherTaskSubmission[])
+  },
+
+  async getTaskTracking(taskId: string, filters: { search?: string; status?: 'pending' | 'evaluated' } = {}): Promise<TaskTracking | null> {
+    const params = new URLSearchParams()
+    if (filters.search?.trim()) params.set('search', filters.search.trim())
+    if (filters.status) params.set('status', filters.status)
+    const query = params.toString()
+    const path = `${apiEndpoints.taskTracking(taskId)}${query ? `?${query}` : ''}`
+    try {
+      return await requestJson<TaskTracking>(path)
+    } catch (error) {
+      if (error instanceof ApiError && [403, 404].includes(error.status)) return null
+      throw error
+    }
+  },
+
+  async getTaskSubmissionDetail(taskId: string, submissionId: string): Promise<TeacherTaskSubmission & { elapsed_seconds?: number }> {
+    return requestJson<TeacherTaskSubmission & { elapsed_seconds?: number }>(apiEndpoints.taskSubmissionDetail(taskId, submissionId))
   },
 
   async getTaskProgress(taskId: string): Promise<TaskProgressEntry[]> {

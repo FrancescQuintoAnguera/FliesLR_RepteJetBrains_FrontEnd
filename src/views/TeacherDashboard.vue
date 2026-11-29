@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Activity, ArrowDown, ArrowLeft, ArrowRight, Bell, BookOpen, Check, ChevronDown, CircleHelp, Clock3, Copy, Download, Edit3, Filter, GraduationCap, MessageCircle, Plus, Search, Settings2, Sparkles, Users, X } from 'lucide-vue-next'
-import type { StudentStatus, Task, TaskGradePayload, TaskWritePayload, TeacherTaskSubmission, User } from '../services/api'
+import type { StudentStatus, Task, TaskGradePayload, TaskTracking, TaskWritePayload, TeacherTaskSubmission, User } from '../services/api'
 import { createProgramRepresentation, parseTaskDescription, serializeTaskDescription, taskApi, userApi } from '../services/api'
 import ProfileModal from '../components/ProfileModal.vue'
 
@@ -33,6 +33,7 @@ const emit = defineEmits<{
 const tasks = ref<Task[]>([])
 const students = ref<User[]>([])
 const submissions = ref<TeacherTaskSubmission[]>([])
+const tracking = ref<TaskTracking | null>(null)
 const activeClassId = ref('')
 const selectedStudentId = ref('')
 const loading = ref(true)
@@ -97,9 +98,15 @@ const visibleStudents = computed<SubmissionStudent[]>(() => {
     .sort((first, second) => Date.parse(second.submitted_at) - Date.parse(first.submitted_at))
     .map((submission) => {
       const user = students.value.find((student) => student.email.toLowerCase() === submission.student_email.toLowerCase())
-      const isGraded = submission.score_points !== null || ['graded', 'completed', 'auto_graded'].includes(submission.grading_status.toLowerCase())
+      const isGraded = submission.grade !== null && submission.grade !== undefined
+        || submission.score_points !== null
+        || ['graded', 'completed', 'auto_graded', 'evaluated'].includes(submission.grading_status.toLowerCase())
       const score = submission.score_points
-      const grade = score !== null && task && task.total_points > 0 ? Number((score / task.total_points * 10).toFixed(1)) : undefined
+      const grade = submission.grade !== null && submission.grade !== undefined
+        ? submission.grade
+        : score !== null && task && task.total_points > 0
+          ? Number((score / task.total_points * 10).toFixed(1))
+          : undefined
       return {
         id: submission.id,
         submissionId: submission.id,
@@ -126,7 +133,9 @@ const visibleStudents = computed<SubmissionStudent[]>(() => {
 const selectedStudent = computed(() => visibleStudents.value.find((student) => student.id === selectedStudentId.value) ?? visibleStudents.value[0] ?? null)
 const selectedSubmission = computed(() => activeSubmissions.value.find((submission) => submission.id === selectedStudent.value?.submissionId) ?? null)
 const statusNames: Record<StudentStatus, string> = { active: 'En curso', in_progress: 'Pendiente de nota', thinking: 'Pensando', stuck: 'Atascado', completed: 'Calificado' }
-const participation = computed(() => students.value.length ? Math.round(latestSubmissions.value.length / students.value.length * 100) : 0)
+const participation = computed(() => tracking.value?.participation ?? (students.value.length ? Math.round(latestSubmissions.value.length / students.value.length * 100) : 0))
+const averageTime = computed(() => tracking.value?.average_time && tracking.value.average_time !== '-' ? tracking.value.average_time : '—')
+const studentsWithSubmissions = computed(() => tracking.value?.students_with_submissions ?? latestSubmissions.value.length)
 const dateLabel = new Date().toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })
 let submissionsRefreshTimer: number | undefined
 
@@ -169,9 +178,15 @@ async function loadDashboard() {
 
 async function loadSubmissions(taskId: string) {
   if (props.user.role !== 'teacher') return
-  const taskSubmissions = taskId ? await taskApi.getTaskSubmissions(taskId, props.user.role) : []
+  const [taskSubmissions, taskTracking] = taskId
+    ? await Promise.all([
+        taskApi.getTaskSubmissions(taskId, props.user.role),
+        taskApi.getTaskTracking(taskId),
+      ])
+    : [[], null]
   if (taskId !== activeClassId.value) return
   submissions.value = taskSubmissions
+  tracking.value = taskTracking
   selectedStudentId.value = latestSubmissionId()
 }
 
@@ -179,9 +194,13 @@ async function refreshSubmissions(taskId: string) {
   if (props.user.role !== 'teacher') return
   const selectedSubmissionId = selectedStudentId.value
   try {
-    const taskSubmissions = await taskApi.getTaskSubmissions(taskId, props.user.role)
+    const [taskSubmissions, taskTracking] = await Promise.all([
+      taskApi.getTaskSubmissions(taskId, props.user.role),
+      taskApi.getTaskTracking(taskId),
+    ])
     if (taskId !== activeClassId.value) return
     submissions.value = taskSubmissions
+    tracking.value = taskTracking
     selectedStudentId.value = taskSubmissions.some((submission) => submission.id === selectedSubmissionId)
       ? selectedSubmissionId
       : latestSubmissionId()
@@ -344,21 +363,17 @@ async function unlockStudent() {
   const submission = selectedSubmission.value
   if (!task || !submission || grading.value || !submission.answers.length) return
   const requestedGrade = Math.max(0, Math.min(10, Number(gradeInput.value) || 0))
-  let pointsLeft = Math.round(requestedGrade / 10 * task.total_points)
+  const correctAnswers = Math.round(requestedGrade / 10 * submission.answers.length)
   const answers: TaskGradePayload['answers'] = submission.answers.map((answer) => {
-    const maximum = task.exercises.find((exercise) => exercise.id === answer.exercise_id)?.points ?? 0
-    const pointsAwarded = Math.min(maximum, pointsLeft)
-    pointsLeft -= pointsAwarded
     return {
       exercise_id: answer.exercise_id,
-      is_correct: maximum > 0 && pointsAwarded >= maximum,
-      points_awarded: pointsAwarded,
+      is_correct: submission.answers.indexOf(answer) < correctAnswers,
       feedback: gradeFeedback.value.trim() || null,
     }
   })
   grading.value = true
   try {
-    const updated = await taskApi.gradeSubmission(task.id, submission.id, { answers, feedback: gradeFeedback.value.trim() || null })
+    const updated = await taskApi.gradeSubmission(task.id, submission.id, { grade: requestedGrade, answers, feedback: gradeFeedback.value.trim() || null })
     submissions.value = submissions.value.map((entry) => entry.id === updated.id ? updated : entry)
     showChatMenu.value = false
     showToast('La nota se ha guardado y la entrega está desbloqueada.')
@@ -414,7 +429,7 @@ function exportSummary() {
       <div class="teacher-content">
         <div class="teacher-title-row"><div><div class="live-eyebrow"><span class="live-dot"></span> ENTREGAS DEL ALUMNADO</div><h1>Seguimiento del reto<span class="heading-period">.</span></h1><p>Consulta las entregas y guarda las notas en el servidor.</p></div><button class="button class-action-button" type="button" :disabled="!activeClass.id" @click="copyTaskName"><span>◉</span> Compartir reto <ArrowRight :size="15" /></button></div>
 
-        <section class="live-alert-banner"><div class="live-stats"><div class="live-stat"><span class="stat-icon stat-violet"><Users :size="17" /></span><span><strong>{{ latestSubmissions.length }}</strong><small>alumnos con entregas</small></span></div><div class="live-stat"><span class="stat-icon stat-mint"><Clock3 :size="17" /></span><span><strong>—</strong><small>tiempo medio</small></span></div><div class="live-stat"><span class="stat-icon stat-blue"><Activity :size="17" /></span><span><strong>{{ participation }}%</strong><small>participación</small></span></div></div><div class="stuck-alert"><span class="alert-icon"><MessageCircle :size="17" /></span><div><span class="alert-eyebrow">ESTADO DE LAS ENTREGAS</span><strong>{{ latestSubmissions.length ? `${latestSubmissions.length} alumnos han entregado este reto.` : 'Aún no hay alumnos con entregas en este reto.' }}</strong><small>{{ activeSubmissions.length }} entregas recibidas en total.</small></div><button type="button" @click="selectedStatus = 'all'; searchQuery = ''">Ver <ArrowRight :size="14" /></button></div></section>
+        <section class="live-alert-banner"><div class="live-stats"><div class="live-stat"><span class="stat-icon stat-violet"><Users :size="17" /></span><span><strong>{{ studentsWithSubmissions }}</strong><small>alumnos con entregas</small></span></div><div class="live-stat"><span class="stat-icon stat-mint"><Clock3 :size="17" /></span><span><strong>{{ averageTime }}</strong><small>tiempo medio</small></span></div><div class="live-stat"><span class="stat-icon stat-blue"><Activity :size="17" /></span><span><strong>{{ participation }}%</strong><small>participación</small></span></div></div><div class="stuck-alert"><span class="alert-icon"><MessageCircle :size="17" /></span><div><span class="alert-eyebrow">ESTADO DE LAS ENTREGAS</span><strong>{{ studentsWithSubmissions ? `${studentsWithSubmissions} alumnos han entregado este reto.` : 'Aún no hay alumnos con entregas en este reto.' }}</strong><small>{{ tracking?.total_submissions ?? activeSubmissions.length }} entregas recibidas en total.</small></div><button type="button" @click="selectedStatus = 'all'; searchQuery = ''">Ver <ArrowRight :size="14" /></button></div></section>
 
         <section class="monitor-card">
           <div class="monitor-card-header"><div><h2>Una ventana al aula</h2><p>Alumnos registrados con una entrega en este reto.</p></div><div class="monitor-tools"><div class="search-box"><Search :size="15" /><input v-model="searchQuery" placeholder="Buscar alumno..." aria-label="Buscar alumno" /></div><label class="filter-button"><Filter :size="14" /><select v-model="selectedStatus" aria-label="Filtrar por estado"><option value="all">Todos los estados</option><option value="active">Pendiente de nota</option><option value="completed">Calificados</option></select><ChevronDown :size="14" /></label></div></div>

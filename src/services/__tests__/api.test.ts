@@ -159,7 +159,8 @@ test('task and user requests use the backend routes, bearer token, and schema pa
     exercises: [{ title: 'Secuencia', prompt: 'Ordena dos bloques.', points: 10, reference_representation: representation }],
   }
   const gradePayload: TaskGradePayload = {
-    answers: [{ exercise_id: 'exercise-1', is_correct: true, points_awarded: 10 }],
+    grade: 10,
+    answers: [{ exercise_id: 'exercise-1', is_correct: true }],
   }
   const submissionPayload = { answers: [{ exercise_id: 'exercise-1', representation }] }
 
@@ -170,6 +171,8 @@ test('task and user requests use the backend routes, bearer token, and schema pa
     await taskApi.updateTask('task-1', taskPayload)
     await taskApi.submitTask('task-1', submissionPayload)
     await taskApi.getTaskSubmissions('task-1', 'teacher')
+    await taskApi.getTaskTracking('task-1', { search: 'Alba', status: 'pending' })
+    await taskApi.getTaskSubmissionDetail('task-1', 'submission-1')
     await taskApi.getMySubmissions('task-1')
     await taskApi.gradeSubmission('task-1', 'submission-1', gradePayload)
     await userApi.getUsers()
@@ -181,6 +184,8 @@ test('task and user requests use the backend routes, bearer token, and schema pa
       ['/api/tasks/task-1', 'PUT'],
       ['/api/tasks/task-1/submissions', 'POST'],
       ['/api/tasks/task-1/submissions', 'GET'],
+      ['/api/tasks/task-1/tracking', 'GET'],
+      ['/api/tasks/task-1/submissions/submission-1', 'GET'],
       ['/api/tasks/task-1/submissions/me', 'GET'],
       ['/api/tasks/task-1/submissions/submission-1/grade', 'PATCH'],
       ['/api/users', 'GET'],
@@ -188,7 +193,7 @@ test('task and user requests use the backend routes, bearer token, and schema pa
     assert.ok(calls.every((call) => call.authorization === 'Bearer test-access-token'))
     assert.deepEqual(JSON.parse(calls[2]!.body!), taskPayload)
     assert.deepEqual(JSON.parse(calls[4]!.body!), submissionPayload)
-    assert.deepEqual(JSON.parse(calls[7]!.body!), gradePayload)
+    assert.deepEqual(JSON.parse(calls[9]!.body!), gradePayload)
     assert.deepEqual(representation.nodes, [
       { id: 'block-1', type: 'start', fields: {} },
       { id: 'block-2', type: 'move', fields: {} },
